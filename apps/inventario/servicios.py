@@ -46,7 +46,7 @@ def siguiente_codigo() -> str:
     """MAT-0001, MAT-0002… (el bloqueo evita que dos personas reciban el mismo código)."""
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_xact_lock(hashtext('codigo_material'))")
-    numeros = [int(m.group(1)) for c in Material.objects.filter(codigo__startswith="MAT-").values_list("codigo", flat=True)
+    numeros = [int(m.group(1)) for c in Material.todos.filter(codigo__startswith="MAT-").values_list("codigo", flat=True)
                if (m := re.fullmatch(r"MAT-(\d+)", c))]
     return f"MAT-{max(numeros, default=0) + 1:04d}"
 
@@ -195,6 +195,35 @@ def eliminar_compra(compra: CompraSuministro):
         raise ValidationError("Esta compra sumó al stock y su entrada no se puede borrar. "
                               "Corrija la fecha o los datos, o registre un ajuste si la cantidad estaba mal.")
     compra.delete()
+
+
+MOTIVO_ELIMINADO = "Material eliminado del inventario"
+
+
+@transaction.atomic
+def eliminar_material(material: Material, usuario=None) -> bool:
+    """
+    Quita un material del inventario. Devuelve True si se borró del todo y False si quedó en el historial.
+
+    - Sin movimientos ni compras (creado por error): se borra de la base.
+    - Con historial: los movimientos no se pueden borrar, así que el material se marca como eliminado y
+      deja de aparecer en la bodega, los filtros, el Excel y los reportes de existencias; su nombre
+      queda libre. Si le quedaba stock, se registra la salida con un ajuste para que el libro cuadre.
+    """
+    actual = Material.objects.select_for_update().get(pk=material.pk)
+    if not actual.movimientos.exists() and not actual.compras.exists():
+        actual.delete()
+        return True
+    if actual.stock_actual > 0:
+        if not actual.activo:  # el trigger no acepta movimientos de materiales inactivos
+            actual.activo = True
+            actual.save(update_fields=["activo", "actualizado_en"])
+        registrar_movimiento(actual, Tipo.AJUSTE_NEGATIVO, actual.stock_actual, MOTIVO_ELIMINADO, usuario)
+    actual.activo = False
+    actual.eliminado_en = timezone.now()
+    actual.eliminado_por = usuario
+    actual.save(update_fields=["activo", "eliminado_en", "eliminado_por", "actualizado_en"])
+    return False
 
 
 @transaction.atomic

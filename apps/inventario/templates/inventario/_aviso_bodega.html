@@ -1,0 +1,14 @@
+{# Aviso flotante de la bodega para acciones hechas con HTMX desde la planilla (ej.: eliminar un material). #}
+<div hx-swap-oob="beforeend:#avisos-flotantes">
+  <div class="toast aviso-flotante tono-exito" role="status" aria-live="polite" aria-atomic="true" data-bs-delay="8000">
+    <div class="aviso-cuerpo">
+      <span class="icono-notificacion tono-exito" aria-hidden="true"><i class="bi bi-check2-circle"></i></span>
+      <div class="min-w-0 flex-grow-1">
+        <div class="aviso-encabezado"><span>Bodega</span></div>
+        <p class="aviso-mensaje">{{ texto }}</p>
+      </div>
+      <button type="button" class="btn-close aviso-cerrar" data-bs-dismiss="toast" aria-label="Cerrar aviso"></button>
+    </div>
+    <div class="aviso-tiempo" aria-hidden="true"></div>
+  </div>
+</div>

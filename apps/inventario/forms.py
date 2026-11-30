@@ -39,7 +39,11 @@ class MaterialForm(ControlConcurrencia, FormularioEstilizado, forms.ModelForm):
         _estilizar(self)
 
     def clean_codigo(self):
-        return (self.cleaned_data.get("codigo") or "").strip().upper()
+        codigo = (self.cleaned_data.get("codigo") or "").strip().upper()
+        # Los códigos no se reutilizan, ni siquiera los de materiales eliminados (siguen en el historial).
+        if codigo and Material.todos.filter(codigo=codigo).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError(f"El código {codigo} ya se usó en otro material.")
+        return codigo
 
     def clean_nombre(self):
         nombre = " ".join(self.cleaned_data["nombre"].split())

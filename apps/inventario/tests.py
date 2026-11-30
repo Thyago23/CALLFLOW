@@ -689,3 +689,72 @@ class PlanillaEditableTests(BaseInventario):
         self.assertEqual(self.client.post(reverse("inventario:planilla_guardar", args=[self.resma.pk]), {}).status_code, 403)
         self.assertEqual(self.client.post(reverse("inventario:planilla_agregar"), {}).status_code, 403)
         self.assertEqual(self.client.get(reverse("inventario:compra_rapida", args=[self.resma.pk])).status_code, 403)
+
+
+class EliminarMaterialTests(BaseInventario):
+    """Eliminar un material del inventario (no solo desactivarlo)."""
+
+    def setUp(self):
+        self.client.force_login(self.admin)
+
+    def test_sin_historial_se_borra_del_todo(self):
+        clips = self.material("Clips", inicial=None)
+        self.assertTrue(servicios.eliminar_material(clips, self.admin))
+        self.assertFalse(Material.todos.filter(pk=clips.pk).exists())
+
+    def test_con_historial_sale_del_inventario_y_conserva_el_historial(self):
+        from datetime import date
+
+        resma = self.material()  # 20 resmas
+        servicios.registrar_compra(resma, date(2026, 10, 1), D("5"), sumar_al_stock=False, usuario=self.admin)
+        self.assertFalse(servicios.eliminar_material(resma, self.admin))
+        guardado = Material.todos.get(pk=resma.pk)
+        self.assertIsNotNone(guardado.eliminado_en)
+        self.assertEqual((guardado.stock_actual, guardado.activo, guardado.eliminado_por), (0, False, self.admin))
+        baja = guardado.movimientos.order_by("-pk").first()
+        self.assertEqual((baja.tipo, baja.cantidad, baja.motivo), (Tipo.AJUSTE_NEGATIVO, 20, servicios.MOTIVO_ELIMINADO))
+        # Desaparece de la bodega, de los inactivos, de los filtros, de la duración y su ficha ya no existe...
+        self.assertFalse(Material.objects.filter(pk=resma.pk).exists())
+        for estado in ("", "inactivos", "bajo"):
+            pantalla = self.client.get(reverse("inventario:materiales"), {"estado": estado})
+            self.assertNotIn(resma.pk, [m.pk for m in pantalla.context["materiales"]])
+        self.assertEqual(self.client.get(reverse("inventario:material_detalle", args=[resma.pk])).status_code, 404)
+        from .duracion import duraciones
+        self.assertEqual(duraciones(), [])
+        # ...pero su historial se sigue viendo, y el nombre queda libre.
+        historial = self.client.get(reverse("inventario:movimientos"))
+        self.assertContains(historial, "Material eliminado del inventario")
+        self.assertContains(historial, "eliminado</span>")
+        otra = self.material("Resma A4", inicial=None)
+        self.assertNotEqual(otra.pk, resma.pk)
+
+    def test_inactivo_con_stock_tambien_se_elimina(self):
+        resma = self.material()
+        servicios.cambiar_estado(resma)
+        servicios.eliminar_material(resma, self.admin)
+        self.assertEqual(Material.todos.get(pk=resma.pk).stock_actual, 0)
+
+    def test_desde_la_planilla_y_desde_la_ficha(self):
+        resma, clips = self.material(), self.material("Clips")
+        pantalla = self.client.get(reverse("inventario:materiales"))
+        self.assertContains(pantalla, reverse("inventario:material_eliminar", args=[resma.pk]))
+        respuesta = self.client.post(reverse("inventario:material_eliminar", args=[resma.pk]), HTTP_HX_REQUEST="true")
+        self.assertEqual(respuesta.headers["HX-Trigger"], "inventarioActualizado")
+        self.assertContains(respuesta, "Se eliminó «Resma A4» del inventario")
+        respuesta = self.client.post(reverse("inventario:material_eliminar", args=[clips.pk]))
+        self.assertRedirects(respuesta, reverse("inventario:materiales"))
+        self.assertFalse(Material.objects.exists())
+
+    def test_solo_con_permiso(self):
+        resma = self.material()
+        self.client.force_login(self.vendedor)
+        self.assertEqual(self.client.post(reverse("inventario:material_eliminar", args=[resma.pk])).status_code, 403)
+        self.assertTrue(Material.objects.filter(pk=resma.pk).exists())
+
+    def test_el_codigo_de_un_eliminado_no_se_reutiliza(self):
+        resma = self.material()  # MAT-0001
+        servicios.eliminar_material(resma, self.admin)
+        self.assertEqual(self.material("Clips", inicial=None).codigo, "MAT-0002")
+        form = MaterialForm({"codigo": "mat-0001", "nombre": "Grapas", "categoria": self.papeleria.pk,
+                             "unidad_medida": "CAJA", "stock_minimo": "0"})
+        self.assertIn("ya se usó", form.errors["codigo"][0])

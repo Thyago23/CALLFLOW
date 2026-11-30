@@ -1,0 +1,3 @@
+<button type="button" class="btn btn-sm btn-link text-danger px-1" title="Eliminar {{ m.nombre }} del inventario"
+        hx-post="{% url 'inventario:material_eliminar' m.pk %}" hx-swap="none"
+        hx-confirm="¿Eliminar «{{ m.nombre }}» del inventario?{% if m.stock_actual > 0 %} Se dará de baja el stock que queda ({{ m.stock_actual|floatformat:'-2' }}).{% endif %} Su historial de movimientos y compras se conserva."><i class="bi bi-trash" aria-hidden="true"></i><span class="visually-hidden">Eliminar {{ m.nombre }}</span></button>

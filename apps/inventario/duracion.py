@@ -136,7 +136,8 @@ def ciclos_de(compras, hoy: date) -> list[Ciclo]:
 def duraciones(*, categoria=None, material=None, texto: str = "", hoy: date | None = None) -> list[DuracionMaterial]:
     """Duración de cada material que tiene al menos una compra registrada, ordenado por urgencia."""
     hoy = hoy or timezone.localdate()
-    qs = CompraSuministro.objects.select_related("material__categoria", "registrado_por").order_by("fecha_compra", "pk")
+    qs = (CompraSuministro.objects.filter(material__eliminado_en__isnull=True)
+          .select_related("material__categoria", "registrado_por").order_by("fecha_compra", "pk"))
     if categoria:
         qs = qs.filter(material__categoria=categoria)
     if material:

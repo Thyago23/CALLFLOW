@@ -257,6 +257,24 @@ def material_estado(request, pk):
     return redirect("inventario:material_detalle", pk=material.pk)
 
 
+@login_required
+@permission_required("inventario.delete_material", raise_exception=True)
+@require_POST
+def material_eliminar(request, pk):
+    """Quita el material del inventario (desde la planilla o desde su ficha)."""
+    material = get_object_or_404(Material, pk=pk)
+    nombre = material.nombre
+    borrado = servicios.eliminar_material(material, request.user)
+    texto = (f"Se eliminó «{nombre}»." if borrado else
+             f"Se eliminó «{nombre}» del inventario. Su historial de movimientos y compras se conserva en «Historial».")
+    if _es_htmx(request):
+        respuesta = render(request, "inventario/_aviso_bodega.html", {"texto": texto})
+        respuesta["HX-Trigger"] = "inventarioActualizado"
+        return respuesta
+    messages.success(request, texto)
+    return redirect("inventario:materiales")
+
+
 # --------------------------------------------------------------------------- movimientos (SCRUM-26)
 @login_required
 @permission_required("inventario.view_movimientoinventario", raise_exception=True)

@@ -24,8 +24,19 @@ class CategoriaMaterial(ModeloBase):
         return self.nombre
 
 
+class MaterialesVigentes(models.Manager):
+    """Los materiales que siguen en el inventario: los eliminados no aparecen en ninguna pantalla ni reporte."""
+
+    def get_queryset(self):
+        return super().get_queryset().filter(eliminado_en__isnull=True)
+
+
 class Material(ModeloBase):
-    """Material de oficina con su código, stock actual y stock mínimo."""
+    """
+    Material de oficina con su código, stock actual y stock mínimo.
+    Uno con historial no se borra de la base (sus movimientos son inmutables): al eliminarlo queda
+    marcado con `eliminado_en` y desaparece del inventario, pero su historial se sigue viendo.
+    """
     class Unidad(models.TextChoices):
         UNIDAD = "UNIDAD", "Unidad"
         CAJA = "CAJA", "Caja"
@@ -40,7 +51,7 @@ class Material(ModeloBase):
         PAR = "PAR", "Par"
 
     codigo = models.CharField(max_length=30, unique=True)
-    nombre = models.CharField(max_length=120, unique=True)
+    nombre = models.CharField(max_length=120)  # único entre los vigentes (ver constraints)
     categoria = models.ForeignKey(CategoriaMaterial, on_delete=models.PROTECT, related_name="materiales")
     unidad_medida = models.CharField(max_length=10, choices=Unidad.choices, default=Unidad.UNIDAD)
     stock_actual = models.DecimalField(
@@ -50,12 +61,20 @@ class Material(ModeloBase):
     stock_minimo = models.DecimalField(**CANTIDAD, default=0)
     descripcion = models.CharField(max_length=255, blank=True, default="")
     activo = models.BooleanField(default=True)
+    eliminado_en = models.DateTimeField(null=True, blank=True, editable=False)
+    eliminado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                      editable=False, related_name="+")
+
+    objects = MaterialesVigentes()
+    todos = models.Manager()  # incluye los eliminados (historial, auditoría)
 
     class Meta:
         verbose_name = "material"
         verbose_name_plural = "materiales"
         ordering = ["nombre"]
+        base_manager_name = "todos"  # un movimiento de un material eliminado sigue mostrando su material
         constraints = [
+            models.UniqueConstraint(fields=["nombre"], condition=Q(eliminado_en__isnull=True), name="material_nombre_unico_vigente"),
             models.CheckConstraint(condition=Q(stock_actual__gte=0), name="material_stock_no_negativo"),
             models.CheckConstraint(condition=Q(stock_minimo__gte=0), name="material_minimo_no_negativo"),
         ]

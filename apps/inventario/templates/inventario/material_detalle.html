@@ -30,7 +30,14 @@
     <form method="post" action="{% url 'inventario:material_estado' material.pk %}"
           {% if material.activo %}onsubmit="return confirm('¿Desactivar este material? No se podrán registrar más movimientos hasta reactivarlo.');"{% endif %}>
       {% csrf_token %}
-      <button type="submit" class="btn {% if material.activo %}btn-outline-danger{% else %}btn-outline-success{% endif %}">{% if material.activo %}Desactivar{% else %}Reactivar{% endif %}</button>
+      <button type="submit" class="btn {% if material.activo %}btn-outline-secondary{% else %}btn-outline-success{% endif %}">{% if material.activo %}Desactivar{% else %}Reactivar{% endif %}</button>
+    </form>
+    {% endif %}
+    {% if perms.inventario.delete_material %}
+    <form method="post" action="{% url 'inventario:material_eliminar' material.pk %}"
+          onsubmit="return confirm('¿Eliminar «{{ material.nombre|escapejs }}» del inventario?{% if material.stock_actual > 0 %} Se dará de baja el stock que queda ({{ material.stock_actual|floatformat:'-2' }}).{% endif %} Su historial de movimientos y compras se conserva.');">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-outline-danger"><i class="bi bi-trash me-1" aria-hidden="true"></i>Eliminar</button>
     </form>
     {% endif %}
   </div>

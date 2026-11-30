@@ -58,6 +58,7 @@
             <button type="button" class="btn btn-sm btn-outline-secondary" title="Se entregó o se usó" data-saque {% if m.stock_actual <= 0 %}disabled{% endif %}
                     hx-get="{% url 'inventario:movimiento_rapido' m.pk %}?tipo=SALIDA" hx-target="#modal-movimiento-cuerpo"
                     data-bs-toggle="modal" data-bs-target="#modal-movimiento">Saqué</button>
+            {% if perms.inventario.delete_material %}{% include "inventario/_boton_eliminar.html" %}{% endif %}
           </td>
         </tr>
         {% else %}
@@ -72,7 +73,8 @@
           <td class="text-center planilla-estado estado-{{ m.estado_lista|lower }}">{{ m.estado_lista }}</td>
           <td class="text-center text-nowrap">{{ m.ultimo_fecha|date:"d/m/Y"|default:"—" }}</td>
           <td>{{ m.ultimo_responsable|default:"—" }}</td>
-          <td class="text-center"><a class="btn btn-sm btn-link" href="{% url 'inventario:material_detalle' m.pk %}">{% if m.activo %}Ver{% else %}Reactivar…{% endif %}</a></td>
+          <td class="text-center text-nowrap"><a class="btn btn-sm btn-link" href="{% url 'inventario:material_detalle' m.pk %}">{% if m.activo %}Ver{% else %}Reactivar…{% endif %}</a>
+            {% if perms.inventario.delete_material %}{% include "inventario/_boton_eliminar.html" %}{% endif %}</td>
         </tr>
         {% endif %}
         {% empty %}
@@ -112,3 +114,5 @@
   {{ materiales|length }} producto{{ materiales|length|pluralize }}{% if estado or q or categoria %} con el filtro{% endif %}.
   «Fecha» y «Responsable» son del último movimiento de cada producto.
 </p>
+{# Al recargar la tabla (filtros, Compré, Saqué, eliminar) también se repintan las cifras y el resumen por categoría. #}
+{% if oob %}{% include "inventario/_indicadores_bodega.html" %}{% include "inventario/_resumen_categorias.html" %}{% endif %}
