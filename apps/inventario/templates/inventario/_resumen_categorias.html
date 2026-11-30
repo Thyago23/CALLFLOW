@@ -1,0 +1,18 @@
+{# Como la hoja «Resumen» del Excel. Se repinta (oob) al guardar una fila. #}
+<section id="resumen-categorias" class="mt-4"{% if oob %} hx-swap-oob="true"{% endif %}>
+  <div class="planilla-titulo planilla-titulo-resumen">RESUMEN DE ABASTECIMIENTO</div>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0 planilla-tabla planilla-resumen">
+      <thead>
+        <tr><th scope="col">Categoría</th><th scope="col" class="text-end">Total productos</th><th scope="col" class="text-end">Por reabastecer</th><th scope="col" class="text-end">Agotados</th></tr>
+      </thead>
+      <tbody>
+        {% for fila in resumen_categorias %}
+        <tr><td>{{ fila.categoria }}</td><td class="text-end">{{ fila.total }}</td><td class="text-end">{{ fila.reabastecer }}</td><td class="text-end">{{ fila.agotados }}</td></tr>
+        {% empty %}
+        <tr><td colspan="4" class="text-body-secondary">Sin productos.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>

@@ -4,50 +4,45 @@
 {% block contenido %}
 <div class="bodega">
 {% include "inventario/_subnav.html" with seccion="materiales" %}
-{% include "inventario/_resumen_bodega.html" %}
+{% include "inventario/_indicadores_bodega.html" %}
 
 <form id="filtros-bodega" class="filtros-bodega mb-3" role="search" hx-get="{% url 'inventario:materiales' %}" hx-target="#tabla-materiales"
       hx-trigger="input changed delay:250ms from:#busqueda, change, submit" hx-push-url="true" hx-indicator="#tabla-materiales">
+  <input type="hidden" name="estado" value="{{ estado }}">
   <div class="d-flex flex-wrap gap-2 align-items-center">
     <div class="buscador-bodega flex-grow-1">
       <i class="bi bi-search" aria-hidden="true"></i>
-      <label class="visually-hidden" for="busqueda">Buscar material</label>
-      <input id="busqueda" type="search" name="q" value="{{ q }}" class="form-control" placeholder="Buscar material o código" autocomplete="off">
+      <label class="visually-hidden" for="busqueda">Buscar producto</label>
+      <input id="busqueda" type="search" name="q" value="{{ q }}" class="form-control" placeholder="Buscar producto o código" autocomplete="off">
       <kbd class="d-none d-md-inline" aria-hidden="true">/</kbd>
     </div>
-    <div class="btn-group" role="group" aria-label="Estado">
-      <input type="radio" class="btn-check" name="estado" id="estado-todos" value="" {% if not estado or estado == 'activos' %}checked{% endif %}>
-      <label class="btn btn-outline-secondary" for="estado-todos">Todos</label>
-      <input type="radio" class="btn-check" name="estado" id="estado-bajo" value="bajo" {% if estado == 'bajo' %}checked{% endif %}>
-      <label class="btn btn-outline-secondary" for="estado-bajo">Por reponer</label>
-      <input type="radio" class="btn-check" name="estado" id="estado-agotados" value="agotados" {% if estado == 'agotados' %}checked{% endif %}>
-      <label class="btn btn-outline-secondary" for="estado-agotados">Agotados</label>
-      <input type="radio" class="btn-check" name="estado" id="estado-inactivos" value="inactivos" {% if estado == 'inactivos' %}checked{% endif %}>
-      <label class="btn btn-outline-secondary" for="estado-inactivos">Inactivos</label>
-    </div>
-    <div class="btn-group selector-vista" role="group" aria-label="Vista">
-      <button type="button" class="btn btn-outline-secondary" data-vista="tarjetas" title="Ver como tarjetas" aria-pressed="true"><i class="bi bi-grid" aria-hidden="true"></i><span class="visually-hidden">Tarjetas</span></button>
-      <button type="button" class="btn btn-outline-secondary" data-vista="lista" title="Ver como lista" aria-pressed="false"><i class="bi bi-list-ul" aria-hidden="true"></i><span class="visually-hidden">Lista</span></button>
-      <button type="button" class="btn btn-outline-secondary" data-vista="planilla" title="Ver como la Lista de útiles (Excel)" aria-pressed="false"><i class="bi bi-table" aria-hidden="true"></i><span class="visually-hidden">Planilla</span></button>
-    </div>
+    <label class="visually-hidden" for="filtro-categoria">Categoría</label>
+    <select id="filtro-categoria" name="categoria" class="form-select w-auto">
+      <option value="">Todas las categorías</option>
+      {% for c in categorias %}<option value="{{ c.pk }}" {% if c.pk|stringformat:"s" == categoria %}selected{% endif %}>{{ c.nombre }} ({{ c.n }})</option>{% endfor %}
+    </select>
+    {% if estado %}
+    <a href="{% url 'inventario:materiales' %}" class="btn btn-outline-secondary"><i class="bi bi-x-lg me-1" aria-hidden="true"></i>Quitar filtro «{% if estado == 'bajo' %}Por reponer{% else %}{{ estado|capfirst }}{% endif %}»</a>
+    {% else %}
+    <a href="{% url 'inventario:materiales' %}?estado=inactivos" class="btn btn-link text-body-secondary">Ver inactivos</a>
+    {% endif %}
   </div>
-  {% if categorias %}
-  <div class="estantes-categorias mt-2" role="group" aria-label="Categoría">
-    <input type="radio" class="btn-check" name="categoria" id="cat-todas" value="" {% if not categoria %}checked{% endif %}>
-    <label class="chip-categoria" for="cat-todas">Todas</label>
-    {% for c in categorias %}
-    <input type="radio" class="btn-check" name="categoria" id="cat-{{ c.pk }}" value="{{ c.pk }}" {% if c.pk|stringformat:"s" == categoria %}checked{% endif %}>
-    <label class="chip-categoria" for="cat-{{ c.pk }}">{{ c.nombre }} <span class="cuenta">{{ c.n }}</span></label>
-    {% endfor %}
-  </div>
-  {% endif %}
 </form>
 
-<div id="tabla-materiales" class="vista-bodega" data-vista-actual="tarjetas">
+{% if editable %}
+<p class="ayuda-planilla small text-body-secondary mb-2">
+  <i class="bi bi-pencil-square me-1" aria-hidden="true"></i>Escriba directo en la tabla, como en Excel: se guarda solo al pasar a otra celda
+  (<kbd>Enter</kbd> baja a la fila siguiente, <kbd>Esc</kbd> deshace). Si llegó mercadería use <strong>Compré</strong>; si se entregó, <strong>Saqué</strong>.
+</p>
+{% endif %}
+
+<div id="tabla-materiales" class="vista-bodega" hx-vals='{"estado_filtro": "{{ estado }}"}'>
   {% include "inventario/_materiales_tabla.html" %}
 </div>
-
+{% include "inventario/_resumen_categorias.html" %}
 </div>
+
+<datalist id="categorias-bodega">{% for nombre in todas_categorias %}<option value="{{ nombre }}">{% endfor %}</datalist>
 {% include "inventario/_modal_movimiento.html" %}
 <script src="{% estatico 'js/inventario.js' %}" defer></script>
 {% endblock %}

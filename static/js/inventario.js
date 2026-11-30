@@ -1,4 +1,4 @@
-/* Bodega (inventario): vista de tarjetas/lista, ventana rápida de movimientos y ayudas del formulario
+/* Bodega (inventario): planilla editable, ventana rápida de movimientos y ayudas del formulario
    (− / + en la cantidad, atajos, motivos sugeridos y vista previa del stock que quedará). */
 (function () {
   "use strict";
@@ -142,13 +142,17 @@
   if (modal) {
     const cuerpo = document.getElementById("modal-movimiento-cuerpo");
     const cargando = cuerpo.innerHTML;
-    modal.addEventListener("hidden.bs.modal", function () { cuerpo.innerHTML = cargando; });
+    modal.addEventListener("hidden.bs.modal", function () { cuerpo.innerHTML = cargando; delete modal.dataset.abierta; });
+    modal.addEventListener("shown.bs.modal", function () { modal.dataset.abierta = "1"; });
     document.body.addEventListener("htmx:afterSwap", function (e) {
       if (e.detail.target !== cuerpo) return;
       preparar(cuerpo);
       // El cursor va directo a la cantidad (o al primer error).
       const campo = cuerpo.querySelector("[aria-invalid=true]") || cuerpo.querySelector("input[name=cantidad]");
-      if (campo) setTimeout(function () { campo.focus(); if (campo.select) campo.select(); }, 150);
+      if (!campo) return;
+      const enfocar = function () { campo.focus(); if (campo.select) campo.select(); };
+      // Si la ventana aún se está abriendo, Bootstrap movería el foco después: se espera a que termine.
+      if (modal.dataset.abierta) enfocar(); else modal.addEventListener("shown.bs.modal", enfocar, {once: true});
     });
     document.body.addEventListener("inventarioActualizado", function () {
       const instancia = bootstrap.Modal.getInstance(modal);
@@ -158,27 +162,120 @@
     });
   }
 
-  // ------------------------------------------------------------------ vista tarjetas / lista (se recuerda por navegador)
-  const contenedor = document.getElementById("tabla-materiales");
-  const botonesVista = document.querySelectorAll(".selector-vista [data-vista]");
-  function ponerVista(vista) {
-    if (!contenedor) return;
-    contenedor.dataset.vistaActual = vista;
-    botonesVista.forEach(function (b) {
-      const activo = b.dataset.vista === vista;
-      b.classList.toggle("active", activo);
-      b.setAttribute("aria-pressed", String(activo));
-    });
+  // ------------------------------------------------------------------ planilla editable (como el Excel)
+  // Cada fila se envía sola al cambiar una celda (htmx, hx-trigger=change). La respuesta trae un evento
+  // «planillaFila» con lo guardado: aquí se pintan los valores, los cálculos y los errores sin recargar.
+  const tabla = document.getElementById("tabla-materiales");
+
+  function estadoDe(stock, minimo) {
+    if (stock <= 0) return "AGOTADO";
+    return stock <= minimo ? "REABASTECER" : "OK";
   }
-  if (contenedor && botonesVista.length) {
-    let guardada = "tarjetas";
-    try { guardada = localStorage.getItem("cf-bodega-vista") || "tarjetas"; } catch (e) {}
-    ponerVista(guardada);
-    botonesVista.forEach(function (b) {
-      b.addEventListener("click", function () {
-        ponerVista(b.dataset.vista);
-        try { localStorage.setItem("cf-bodega-vista", b.dataset.vista); } catch (e) {}
+  function pintarEstado(celda, estado) {
+    if (!celda) return;
+    celda.textContent = estado;
+    celda.classList.remove("estado-agotado", "estado-reabastecer", "estado-ok");
+    celda.classList.add("estado-" + estado.toLowerCase());
+  }
+  // Mientras se escribe, «Cantidad a comprar» y «Estado» cambian al momento (como las fórmulas del Excel).
+  function recalcular(fila) {
+    const stock = numero(fila.querySelector("[name=stock]").value);
+    const minimo = numero(fila.querySelector("[name=minimo]").value) || 0;
+    if (stock === null) return;
+    const comprar = fila.querySelector("[data-celda=comprar]");
+    if (comprar) comprar.textContent = formato(Math.max(minimo - stock, 0));
+    pintarEstado(fila.querySelector("[data-celda=estado]"), estadoDe(stock, minimo));
+  }
+  function mostrarErrores(fila, errores) {
+    fila.querySelectorAll(".is-invalid").forEach(function (el) { el.classList.remove("is-invalid"); el.removeAttribute("aria-invalid"); });
+    const caja = fila.querySelector("[data-error]");
+    const mensajes = [];
+    Object.keys(errores || {}).forEach(function (campo) {
+      const el = fila.querySelector("[name=" + campo + "]");
+      if (el) { el.classList.add("is-invalid"); el.setAttribute("aria-invalid", "true"); }
+      mensajes.push(errores[campo]);
+    });
+    if (caja) { caja.textContent = mensajes.join(" "); caja.hidden = !mensajes.length; }
+  }
+  function detalle(e) { return e.detail && e.detail.value !== undefined ? e.detail.value : e.detail; }
+
+  if (tabla) {
+    document.body.addEventListener("input", function (e) {
+      const fila = e.target.closest && e.target.closest("tr[data-fila]");
+      if (fila && (e.target.name === "stock" || e.target.name === "minimo")) recalcular(fila);
+    });
+    // Lo que había antes de editar, para deshacer con Esc.
+    document.body.addEventListener("focusin", function (e) {
+      if (e.target.closest && e.target.closest(".planilla-editable") && e.target.name) e.target.dataset.antes = e.target.value;
+    });
+
+    document.body.addEventListener("planillaFila", function (e) {
+      const d = detalle(e);
+      const fila = document.querySelector("tr[data-fila='" + d.pk + "']");
+      if (!fila) return;
+      (d.corregir || []).forEach(function (campo) {
+        const el = fila.querySelector("[name=" + campo + "]");
+        if (el && document.activeElement !== el) el.value = d.valores[campo];
       });
+      if (d.ok) {
+        const c = d.calculado;
+        fila.querySelector("[data-celda=comprar]").textContent = c.comprar;
+        pintarEstado(fila.querySelector("[data-celda=estado]"), c.estado);
+        fila.querySelector("[data-celda=fecha]").textContent = c.fecha;
+        fila.querySelector("[data-celda=responsable]").textContent = c.responsable;
+        const saque = fila.querySelector("[data-saque]");
+        if (saque) saque.disabled = numero(d.valores.stock) <= 0;
+        fila.classList.remove("fila-guardada");
+        void fila.offsetWidth;  // reinicia la animación
+        fila.classList.add("fila-guardada");
+      } else {
+        recalcular(fila);
+      }
+      mostrarErrores(fila, d.errores);
+    });
+
+    document.body.addEventListener("planillaNueva", function (e) {
+      const d = detalle(e);
+      const fila = document.querySelector("tr[data-nueva]");
+      if (!fila) return;
+      mostrarErrores(fila, d.errores);
+      if (d.ok) sessionStorage.setItem("cf-planilla-nueva", "1");
+    });
+    // Después de agregar un producto la tabla se recarga: el cursor vuelve a la fila nueva para seguir escribiendo.
+    document.body.addEventListener("htmx:afterSwap", function (e) {
+      if (e.detail.target !== tabla) return;
+      let volver = false;
+      try { volver = sessionStorage.getItem("cf-planilla-nueva") === "1"; sessionStorage.removeItem("cf-planilla-nueva"); } catch (err) {}
+      const campo = volver && tabla.querySelector("tr[data-nueva] [name=categoria]");
+      if (campo) campo.focus();
+    });
+    document.body.addEventListener("htmx:responseError", function (e) {
+      const fila = e.detail.elt && e.detail.elt.closest && e.detail.elt.closest("tr[data-fila], tr[data-nueva]");
+      if (fila) mostrarErrores(fila, {"__all__": "No se pudo guardar (revise la conexión) y vuelva a intentarlo."});
+    });
+
+    // Teclado como en Excel: Enter baja a la misma columna de la fila siguiente, Esc deshace la celda.
+    document.body.addEventListener("keydown", function (e) {
+      const el = e.target;
+      if (!el.closest || !el.closest(".planilla-editable") || !el.name) return;
+      const fila = el.closest("tr");
+      if (e.key === "Escape" && el.dataset.antes !== undefined) {
+        el.value = el.dataset.antes;
+        if (fila.dataset.fila) recalcular(fila);
+        el.select && el.select();
+        return;
+      }
+      if (e.key !== "Enter" || el.tagName === "SELECT") return;
+      e.preventDefault();
+      if (fila.hasAttribute("data-nueva")) {
+        fila.querySelector("[data-agregar]").click();
+        return;
+      }
+      const columna = Array.prototype.indexOf.call(fila.children, el.closest("td"));
+      let siguiente = e.shiftKey ? fila.previousElementSibling : fila.nextElementSibling;
+      if (!siguiente && !e.shiftKey) siguiente = tabla.querySelector("tr[data-nueva]");
+      const destino = siguiente && siguiente.children[columna] && siguiente.children[columna].querySelector("input, select");
+      if (destino) { destino.focus(); if (destino.select) destino.select(); } else { el.blur(); }
     });
   }
 

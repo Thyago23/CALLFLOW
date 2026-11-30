@@ -1,4 +1,6 @@
 """4.1 Módulo administrativo › Inventario de suministros."""
+from decimal import Decimal
+
 from django.conf import settings
 from django.db import models
 from django.db.models import Q
@@ -101,7 +103,7 @@ class Material(ModeloBase):
     @property
     def cantidad_a_comprar(self):
         """Lo que falta para llegar al mínimo (nunca negativo)."""
-        return max(self.stock_minimo - self.stock_actual, 0)
+        return max(self.stock_minimo - self.stock_actual, Decimal(0))
 
 
 class MovimientoInventario(models.Model):

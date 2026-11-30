@@ -1,0 +1,25 @@
+{# Ventana «Compré» de la planilla: cantidad, fecha y proveedor. La compra suma al stock y cuenta para la duración. #}
+<form method="post" novalidate hx-post="{% url 'inventario:compra_rapida' material.pk %}" hx-target="#modal-movimiento-cuerpo"
+      hx-disabled-elt="find button[type=submit]">
+  {% csrf_token %}
+  <div class="modal-header">
+    <div class="min-w-0">
+      <h2 class="modal-title h5 text-truncate" id="titulo-modal-movimiento"><i class="bi bi-cart-plus text-success me-1" aria-hidden="true"></i>Compré · {{ material.nombre }}</h2>
+      <div class="small text-body-secondary mt-1">Hay {{ material.stock_actual|floatformat:"-2" }} {{ material.get_unidad_medida_display|lower }} · mínimo {{ material.stock_minimo|floatformat:"-2" }}</div>
+    </div>
+    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+  </div>
+  <div class="modal-body">
+    {% for error in form.non_field_errors %}<div class="alert alert-danger py-2">{{ error }}</div>{% endfor %}
+    <div class="row">
+      <div class="col-sm-6">{% include "_campo.html" with campo=form.cantidad %}</div>
+      <div class="col-sm-6">{% include "_campo.html" with campo=form.fecha_compra %}</div>
+      <div class="col-12">{% include "_campo.html" with campo=form.proveedor %}</div>
+    </div>
+    <p class="small text-body-secondary mb-0">Se suma al stock y queda como el nuevo pedido: así se sabe cuánto duró la compra anterior.</p>
+  </div>
+  <div class="modal-footer">
+    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+    <button type="submit" class="btn btn-success">Registrar compra</button>
+  </div>
+</form>

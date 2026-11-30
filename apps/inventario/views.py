@@ -4,7 +4,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, F, Q
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -13,7 +13,8 @@ from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
 from . import duracion, lista_utiles, servicios
-from .forms import CargarListaForm, CompraEditarForm, CompraForm, MaterialForm, MovimientoForm, MovimientoRapidoForm
+from .forms import (CargarListaForm, CompraEditarForm, CompraForm, CompraRapidaForm, FilaPlanillaForm, MaterialForm,
+                    MovimientoForm, MovimientoRapidoForm, NuevaFilaPlanillaForm)
 from .models import CategoriaMaterial, CompraSuministro, Material, MovimientoInventario
 
 
@@ -21,12 +22,13 @@ def _es_htmx(request) -> bool:
     return request.headers.get("HX-Request") == "true"
 
 
-# --------------------------------------------------------------------------- materiales (SCRUM-25 / 27)
-@login_required
-@permission_required("inventario.view_material", raise_exception=True)
-def materiales(request):
-    """Listado de materiales con búsqueda, filtro por categoría y por stock bajo."""
-    qs = Material.objects.select_related("categoria").order_by("-activo", "nombre")
+# --------------------------------------------------------------------------- existencias: la planilla (SCRUM-25 / 27)
+ESTADOS_FILTRO = {"reabastecer", "agotados", "bajo", "inactivos", "activos"}
+
+
+def _filtrar_materiales(request):
+    """Búsqueda, categoría y estado de la planilla. Sin filtro de estado se ven los activos."""
+    qs = Material.objects.select_related("categoria")
     texto = request.GET.get("q", "").strip()
     if texto:
         qs = qs.filter(Q(nombre__icontains=texto) | Q(codigo__icontains=texto) | Q(descripcion__icontains=texto))
@@ -34,29 +36,137 @@ def materiales(request):
     if categoria.isdigit():
         qs = qs.filter(categoria_id=int(categoria))
     estado = request.GET.get("estado", "")
-    if estado == "bajo":
-        qs = qs.filter(pk__in=servicios.materiales_stock_bajo())
-    elif estado == "agotados":
-        qs = qs.filter(activo=True, stock_actual__lte=0)
-    elif estado == "inactivos":
+    estado = estado if estado in ESTADOS_FILTRO else ""
+    if estado == "inactivos":
         qs = qs.filter(activo=False)
-    elif estado == "activos":
+    else:
         qs = qs.filter(activo=True)
+    if estado == "reabastecer":  # como el Excel: queda algo pero está en o bajo el mínimo
+        qs = qs.filter(stock_actual__gt=0, stock_actual__lte=F("stock_minimo"))
+    elif estado == "agotados":
+        qs = qs.filter(stock_actual__lte=0)
+    elif estado == "bajo":  # reabastecer + agotados (enlace del tablero de inicio)
+        qs = qs.filter(stock_actual__lte=F("stock_minimo"))
+    return qs, texto, categoria, estado
 
+
+def _contexto_resumen() -> dict:
+    """Indicadores y resumen por categoría de toda la bodega (no dependen de los filtros)."""
+    activos = list(Material.objects.filter(activo=True).select_related("categoria"))
+    return {
+        "resumen": servicios.resumen_bodega(),
+        "resumen_planilla": {
+            "productos": len(activos),
+            "reabastecer": sum(1 for m in activos if m.estado_lista == "REABASTECER"),
+            "agotados": sum(1 for m in activos if m.estado_lista == "AGOTADO"),
+            "por_pedir": sum(1 for d in duracion.duraciones() if d.nivel in ("vencido", "pronto")),
+        },
+        "resumen_categorias": _resumen_por_categoria(activos),
+    }
+
+
+@login_required
+@permission_required("inventario.view_material", raise_exception=True)
+def materiales(request):
+    """Existencias en una planilla editable con el mismo formato del Excel «Lista y control de útiles»."""
+    qs, texto, categoria, estado = _filtrar_materiales(request)
     materiales_lista = _con_ultimo_movimiento(qs)
     contexto = {
         "materiales": materiales_lista, "q": texto, "categoria": categoria, "estado": estado,
         "planilla": sorted(materiales_lista, key=lambda m: (m.categoria.nombre.lower(), m.nombre.lower())),
-        "resumen_categorias": _resumen_por_categoria(materiales_lista),
         "hoy": timezone.localdate(),
         "categorias": CategoriaMaterial.objects.annotate(
             n=Count("materiales", filter=Q(materiales__activo=True))).filter(n__gt=0).order_by("nombre"),
-        "bajos": servicios.materiales_stock_bajo().order_by("stock_actual", "nombre"),
-        "resumen": servicios.resumen_bodega(),
+        "todas_categorias": CategoriaMaterial.objects.order_by("nombre").values_list("nombre", flat=True),
+        "unidades": Material.Unidad.choices,
+        "editable": request.user.has_perms(["inventario.change_material", "inventario.add_movimientoinventario"]),
+        "puede_agregar": request.user.has_perms(["inventario.add_material", "inventario.add_movimientoinventario"]),
         "oob": _es_htmx(request),
+        **_contexto_resumen(),
     }
     plantilla = "inventario/_materiales_tabla.html" if _es_htmx(request) else "inventario/materiales.html"
     return render(request, plantilla, contexto)
+
+
+def _numero(valor) -> str:
+    """Decimal para un <input type=number>: 5 en vez de 5.00."""
+    return f"{valor.normalize():f}" if valor is not None else ""
+
+
+def _datos_fila(m) -> dict:
+    """Lo que la planilla muestra de un producto (para refrescar la fila sin recargar la página)."""
+    return {
+        "valores": {"categoria": m.categoria.nombre, "nombre": m.nombre, "unidad": m.unidad_medida,
+                    "stock": _numero(m.stock_actual), "minimo": _numero(m.stock_minimo), "stock_visto": _numero(m.stock_actual)},
+        "calculado": {"comprar": _numero(m.cantidad_a_comprar), "estado": m.estado_lista,
+                      "fecha": timezone.localtime(m.ultimo_fecha).strftime("%d/%m/%Y") if m.ultimo_fecha else "—",
+                      "responsable": m.ultimo_responsable or "—"},
+    }
+
+
+def _errores(error) -> dict:
+    if hasattr(error, "error_dict"):
+        return {campo: mensajes[0] for campo, mensajes in error.message_dict.items()}
+    return {"__all__": error.messages[0]}
+
+
+def _respuesta_planilla(request, evento: str, datos: dict, *, recargar=False):
+    """Respuesta de la planilla: los indicadores se repintan (oob) y la fila se actualiza con un evento."""
+    import json
+
+    estado = request.POST.get("estado_filtro", "")
+    respuesta = render(request, "inventario/_resumen_planilla.html",
+                       {"oob": True, "estado": estado if estado in ESTADOS_FILTRO else "", **_contexto_resumen()})
+    eventos = {evento: datos}
+    if recargar:
+        eventos["inventarioActualizado"] = True
+    respuesta["HX-Trigger"] = json.dumps(eventos)
+    return respuesta
+
+
+@login_required
+@permission_required(["inventario.change_material", "inventario.add_movimientoinventario"], raise_exception=True)
+@require_POST
+def planilla_guardar(request, pk):
+    """Guarda una fila editada en la planilla (se llama al cambiar cualquier celda)."""
+    material = get_object_or_404(Material, pk=pk)
+    form = FilaPlanillaForm(request.POST)
+    errores = {}
+    if form.is_valid():
+        try:
+            servicios.guardar_fila(material, form.cleaned_data, request.user)
+        except ValidationError as error:
+            errores = _errores(error)
+    else:
+        errores = {campo: lista[0] for campo, lista in form.errors.items()}
+    m = _con_ultimo_movimiento(Material.objects.filter(pk=pk).select_related("categoria"))[0]
+    datos = {"pk": pk, "ok": not errores, "errores": errores, **_datos_fila(m)}
+    # Guardado: las celdas muestran el valor como quedó. Con error se deja lo escrito para corregirlo,
+    # salvo si otra persona movió el stock: entonces la celda vuelve al valor real.
+    if not errores:
+        datos["corregir"] = list(datos["valores"])
+    elif "otro movimiento" in errores.get("stock", ""):
+        datos["corregir"] = ["stock", "stock_visto"]
+    else:
+        datos["corregir"] = []
+    return _respuesta_planilla(request, "planillaFila", datos)
+
+
+@login_required
+@permission_required(["inventario.add_material", "inventario.add_movimientoinventario"], raise_exception=True)
+@require_POST
+def planilla_agregar(request):
+    """Agrega un producto desde la última fila de la planilla."""
+    form = NuevaFilaPlanillaForm(request.POST)
+    if not form.is_valid():
+        return _respuesta_planilla(request, "planillaNueva",
+                                   {"ok": False, "errores": {c: lista[0] for c, lista in form.errors.items()}})
+    try:
+        material = servicios.agregar_fila(form.cleaned_data, request.user)
+    except ValidationError as error:
+        return _respuesta_planilla(request, "planillaNueva", {"ok": False, "errores": _errores(error)})
+    return _respuesta_planilla(request, "planillaNueva", {"ok": True, "nombre": material.nombre, "codigo": material.codigo},
+                               recargar=True)
 
 
 def _con_ultimo_movimiento(qs) -> list:
@@ -71,6 +181,7 @@ def _con_ultimo_movimiento(qs) -> list:
     nombres = {u.pk: u.get_full_name() or u.get_username() for u in get_user_model().objects.filter(pk__in=ids)}
     for m in materiales:
         m.ultimo_responsable = nombres.get(m.ultimo_responsable_id, "")
+        m.stock_txt, m.minimo_txt = _numero(m.stock_actual), _numero(m.stock_minimo)
     return materiales
 
 
@@ -423,3 +534,28 @@ def compras_descargar(request, formato):
     respuesta = HttpResponse(contenido, content_type=TIPOS_REPORTE[formato])
     respuesta["Content-Disposition"] = f'attachment; filename="{duracion.nombre_archivo(hoy, formato)}"'
     return respuesta
+
+
+@login_required
+@permission_required(GESTIONAR_COMPRAS, raise_exception=True)
+def compra_rapida(request, pk):
+    """Ventana «Compré» de la planilla: anota la compra con su fecha y la suma al stock."""
+    material = get_object_or_404(Material.objects.select_related("categoria"), pk=pk)
+    if not _es_htmx(request):
+        return redirect(f"{reverse('inventario:compra_crear')}?material={material.pk}")
+    form = CompraRapidaForm(request.POST or None, initial={"fecha_compra": timezone.localdate()})
+    if request.method == "POST" and form.is_valid():
+        d = form.cleaned_data
+        try:
+            compra = servicios.registrar_compra(material, d["fecha_compra"], d["cantidad"], proveedor=d["proveedor"],
+                                                usuario=request.user)
+        except ValidationError as error:
+            form.add_error(None, error)
+        else:
+            texto, bajo = _texto_movimiento(compra.movimiento)
+            texto = f"Compra del {compra.fecha_compra:%d/%m/%Y} registrada. " + texto.split(" registrada. ", 1)[-1]
+            respuesta = render(request, "inventario/_movimiento_hecho.html",
+                               {"texto": texto, "bajo": bajo, "movimiento": compra.movimiento})
+            respuesta["HX-Trigger"] = "inventarioActualizado"
+            return respuesta
+    return render(request, "inventario/_compra_rapida.html", {"form": form, "material": material})

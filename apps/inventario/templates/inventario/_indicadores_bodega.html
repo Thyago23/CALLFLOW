@@ -1,0 +1,17 @@
+{# Cuatro cifras de toda la bodega; cada una filtra la planilla (o lleva a Compras). Se repinta (oob) al guardar una fila. #}
+{% with r=resumen_planilla %}
+<nav id="indicadores-bodega" class="indicadores-bodega mb-3" aria-label="Resumen de la bodega"{% if oob %} hx-swap-oob="true"{% endif %}>
+  <a href="{% url 'inventario:materiales' %}" class="indicador {% if not estado %}activo{% endif %}">
+    <span class="cifra">{{ r.productos }}</span><span class="etiqueta">Productos</span>
+  </a>
+  <a href="{% url 'inventario:materiales' %}?estado=reabastecer" class="indicador tono-reabastecer {% if estado == 'reabastecer' %}activo{% endif %}">
+    <span class="cifra">{{ r.reabastecer }}</span><span class="etiqueta">Reabastecer</span>
+  </a>
+  <a href="{% url 'inventario:materiales' %}?estado=agotados" class="indicador tono-agotado {% if estado == 'agotados' %}activo{% endif %}">
+    <span class="cifra">{{ r.agotados }}</span><span class="etiqueta">Agotados</span>
+  </a>
+  <a href="{% url 'inventario:compras' %}" class="indicador tono-pedir" title="Según cuánto suele durar cada producto">
+    <span class="cifra">{{ r.por_pedir }}</span><span class="etiqueta">Toca pedir pronto</span>
+  </a>
+</nav>
+{% endwith %}

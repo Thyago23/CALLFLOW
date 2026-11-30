@@ -152,7 +152,7 @@ class StockBajoTests(BaseInventario):
         servicios.registrar_movimiento(resma, Tipo.SALIDA, D("17"), "", self.admin)
         self.client.force_login(self.admin)
         respuesta = self.client.get(reverse("inventario:materiales"))
-        self.assertContains(respuesta, "1 material en o bajo el stock mínimo")
+        self.assertEqual(respuesta.context["resumen_planilla"]["reabastecer"], 1)  # quedan 3 de mínimo 5
         filtrado = self.client.get(reverse("inventario:materiales"), {"estado": "bajo"})
         self.assertEqual(list(filtrado.context["materiales"]), [resma])
         tablero = self.client.get(reverse("inicio"))
@@ -186,7 +186,6 @@ class BodegaTests(BaseInventario):
         self.assertEqual(list(agotados.context["materiales"]), [esferos])
         parcial = self.client.get(reverse("inventario:materiales"), {"q": "resma"}, **self.HTMX)
         self.assertTemplateUsed(parcial, "inventario/_materiales_tabla.html")
-        self.assertContains(parcial, 'id="resumen-bodega" hx-swap-oob="true"')
         self.assertEqual(list(parcial.context["materiales"]), [resma])
 
     def test_ventana_rapida_registra_y_avisa(self):
@@ -568,10 +567,125 @@ class PlanillaTests(BaseInventario):
         respuesta = self.client.get(reverse("inventario:materiales"))
         self.assertContains(respuesta, "LISTA Y CONTROL DE ÚTILES")
         self.assertContains(respuesta, "RESUMEN DE ABASTECIMIENTO")
-        self.assertContains(respuesta, 'planilla-estado estado-reabastecer">REABASTECER')
-        self.assertContains(respuesta, 'planilla-estado estado-agotado">AGOTADO')
+        self.assertContains(respuesta, 'estado-reabastecer" data-celda="estado">REABASTECER')
+        self.assertContains(respuesta, 'estado-agotado" data-celda="estado">AGOTADO')
         grapas = next(m for m in respuesta.context["planilla"] if m.nombre == "Grapas")
         self.assertEqual(grapas.ultimo_responsable, "gabo.admin")  # hizo la entrada «Stock inicial»
         self.assertIsNotNone(grapas.ultimo_fecha)
         self.assertEqual(respuesta.context["resumen_categorias"],
                          [{"categoria": "Papelería", "total": 2, "reabastecer": 1, "agotados": 1}])
+
+
+
+class PlanillaEditableTests(BaseInventario):
+    """La planilla de existencias se edita como el Excel: cada fila se guarda sola."""
+
+    def setUp(self):
+        self.resma = self.material(minimo=5)  # 20 resmas
+        self.client.force_login(self.admin)
+
+    def guardar(self, material, **cambios):
+        import json
+
+        datos = {"categoria": material.categoria.nombre, "nombre": material.nombre, "unidad": material.unidad_medida,
+                 "stock": str(material.stock_actual), "minimo": str(material.stock_minimo),
+                 "stock_visto": str(material.stock_actual)} | cambios
+        respuesta = self.client.post(reverse("inventario:planilla_guardar", args=[material.pk]), datos, HTTP_HX_REQUEST="true")
+        self.assertEqual(respuesta.status_code, 200)
+        return respuesta, json.loads(respuesta.headers["HX-Trigger"])["planillaFila"]
+
+    def test_editar_datos_y_stock_registra_ajuste(self):
+        respuesta, fila = self.guardar(self.resma, nombre="  Resma  A4 blanca ", categoria="Oficina", unidad="PAQUETE",
+                                       minimo="8", stock="6")
+        self.assertTrue(fila["ok"], fila)
+        self.resma.refresh_from_db()
+        self.assertEqual((self.resma.nombre, self.resma.categoria.nombre, self.resma.unidad_medida, self.resma.stock_minimo,
+                          self.resma.stock_actual), ("Resma A4 blanca", "Oficina", "PAQUETE", 8, 6))
+        ajuste = self.resma.movimientos.order_by("-pk").first()
+        self.assertEqual((ajuste.tipo, ajuste.cantidad, ajuste.motivo), (Tipo.AJUSTE_NEGATIVO, 14, servicios.MOTIVO_PLANILLA))
+        self.assertEqual(fila["calculado"]["comprar"], "2")
+        self.assertEqual(fila["calculado"]["estado"], "REABASTECER")
+        self.assertEqual(fila["calculado"]["responsable"], "gabo.admin")
+        self.assertEqual(fila["valores"]["nombre"], "Resma A4 blanca")
+        self.assertContains(respuesta, 'id="indicadores-bodega"')  # las cifras se repintan
+
+    def test_sin_cambio_de_stock_no_hay_movimiento(self):
+        self.guardar(self.resma, minimo="3")
+        self.assertEqual(self.resma.movimientos.count(), 1)  # solo el stock inicial
+
+    def test_otro_movimiento_mientras_edita_no_se_pisa(self):
+        servicios.registrar_movimiento(self.resma, Tipo.SALIDA, D("5"), "", self.admin2)  # ahora hay 15
+        _, fila = self.guardar(self.resma, stock="30", stock_visto="20")
+        self.assertFalse(fila["ok"])
+        self.assertIn("ahora hay 15", fila["errores"]["stock"])
+        self.assertEqual(fila["corregir"], ["stock", "stock_visto"])
+        self.resma.refresh_from_db()
+        self.assertEqual(self.resma.stock_actual, 15)
+
+    def test_errores_se_muestran_sin_guardar(self):
+        self.material("Clips")
+        _, fila = self.guardar(self.resma, nombre="clips")
+        self.assertIn("Ya existe", fila["errores"]["nombre"])
+        _, fila = self.guardar(self.resma, stock="-2", nombre="")
+        self.assertEqual(set(fila["errores"]), {"stock"})
+        _, fila = self.guardar(self.resma, categoria=" ")
+        self.assertIn("categoría", fila["errores"]["categoria"])
+        self.resma.refresh_from_db()
+        self.assertEqual(self.resma.nombre, "Resma A4")
+
+    def test_producto_inactivo_no_se_edita(self):
+        servicios.cambiar_estado(self.resma)
+        _, fila = self.guardar(self.resma, minimo="1")
+        self.assertIn("inactivo", fila["errores"]["__all__"])
+
+    def test_agregar_producto_desde_la_ultima_fila(self):
+        import json
+
+        url = reverse("inventario:planilla_agregar")
+        respuesta = self.client.post(url, {"categoria": "Cafetería", "nombre": "Café sello rojo", "unidad": "FUNDA",
+                                           "stock": "3", "minimo": "2"}, HTTP_HX_REQUEST="true")
+        eventos = json.loads(respuesta.headers["HX-Trigger"])
+        self.assertTrue(eventos["planillaNueva"]["ok"])
+        self.assertTrue(eventos["inventarioActualizado"])
+        cafe = Material.objects.get(nombre="Café sello rojo")
+        self.assertEqual((cafe.categoria.nombre, cafe.stock_actual, cafe.stock_minimo), ("Cafetería", 3, 2))
+        sin_datos = json.loads(self.client.post(url, {"unidad": "UNIDAD"}, HTTP_HX_REQUEST="true").headers["HX-Trigger"])
+        self.assertFalse(sin_datos["planillaNueva"]["ok"])
+        self.assertIn("nombre", sin_datos["planillaNueva"]["errores"])
+
+    def test_compre_registra_compra_y_entrada(self):
+        from django.utils import timezone
+
+        url = reverse("inventario:compra_rapida", args=[self.resma.pk])
+        ventana = self.client.get(url, HTTP_HX_REQUEST="true")
+        self.assertContains(ventana, "Compré · Resma A4")
+        hecho = self.client.post(url, {"cantidad": "10", "fecha_compra": timezone.localdate().isoformat(),
+                                       "proveedor": "Papelería Popular"}, HTTP_HX_REQUEST="true")
+        self.assertEqual(hecho.headers["HX-Trigger"], "inventarioActualizado")
+        self.assertContains(hecho, "Compra del")
+        self.resma.refresh_from_db()
+        self.assertEqual(self.resma.stock_actual, 30)
+        self.assertEqual(self.resma.compras.get().proveedor, "Papelería Popular")
+        self.assertRedirects(self.client.get(url), reverse("inventario:compra_crear") + f"?material={self.resma.pk}")
+
+    def test_pantalla_y_filtros(self):
+        self.material("Clips", minimo=2, inicial=D("1"))
+        self.material("Grapas", minimo=2, inicial=None)
+        pantalla = self.client.get(reverse("inventario:materiales"))
+        self.assertContains(pantalla, f'data-fila="{self.resma.pk}"')
+        self.assertContains(pantalla, "data-nueva")
+        self.assertEqual(pantalla.context["resumen_planilla"]["reabastecer"], 1)
+        self.assertEqual(pantalla.context["resumen_planilla"]["agotados"], 1)
+
+        def nombres(filtros):
+            return sorted(m.nombre for m in self.client.get(reverse("inventario:materiales"), filtros).context["materiales"])
+
+        self.assertEqual(nombres({"estado": "reabastecer"}), ["Clips"])
+        self.assertEqual(nombres({"estado": "agotados"}), ["Grapas"])
+        self.assertEqual(nombres({"estado": "bajo"}), ["Clips", "Grapas"])
+
+    def test_vendedor_no_edita(self):
+        self.client.force_login(self.vendedor)
+        self.assertEqual(self.client.post(reverse("inventario:planilla_guardar", args=[self.resma.pk]), {}).status_code, 403)
+        self.assertEqual(self.client.post(reverse("inventario:planilla_agregar"), {}).status_code, 403)
+        self.assertEqual(self.client.get(reverse("inventario:compra_rapida", args=[self.resma.pk])).status_code, 403)

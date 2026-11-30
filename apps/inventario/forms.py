@@ -165,3 +165,46 @@ class CompraEditarForm(FormularioEstilizado, forms.ModelForm):
         if cantidad is not None and cantidad <= 0:
             raise forms.ValidationError("La cantidad comprada debe ser mayor que cero.")
         return cantidad
+
+
+# --------------------------------------------------------------------------- planilla editable
+_NUMERO_PLANILLA = {"min_value": Decimal("0"), "max_digits": 12, "decimal_places": 2,
+                    "error_messages": {"invalid": "Escriba un número.", "min_value": "No puede ser negativo.",
+                                       "max_decimal_places": "Máximo 2 decimales.", "required": "Escriba un número."}}
+
+
+class FilaPlanillaForm(forms.Form):
+    """Una fila de la planilla de la bodega (los mismos campos que el Excel «Lista y control de útiles»)."""
+
+    categoria = forms.CharField(max_length=80, required=False)
+    nombre = forms.CharField(max_length=120, required=False)
+    unidad = forms.ChoiceField(choices=Material.Unidad.choices, error_messages={"invalid_choice": "Elija una unidad."})
+    stock = forms.DecimalField(**_NUMERO_PLANILLA)
+    minimo = forms.DecimalField(**_NUMERO_PLANILLA)
+    stock_visto = forms.DecimalField(required=False, max_digits=12, decimal_places=2)
+
+
+class NuevaFilaPlanillaForm(FilaPlanillaForm):
+    """Producto nuevo desde la planilla: el stock y el mínimo pueden quedar vacíos (cero)."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["stock"].required = False
+        self.fields["minimo"].required = False
+
+
+class CompraRapidaForm(FormularioEstilizado, forms.Form):
+    """La ventana «Compré» de la planilla: la compra de un producto ya elegido."""
+
+    cantidad = forms.DecimalField(label="Cantidad comprada", **_CANTIDAD,
+                                  widget=forms.NumberInput(attrs={"inputmode": "decimal", "step": "any", "min": "0"}))
+    fecha_compra = forms.DateField(label="Fecha de compra", widget=_FECHA)
+    proveedor = forms.CharField(label="Proveedor (opcional)", required=False, max_length=120,
+                                widget=forms.TextInput(attrs={"autocomplete": "off"}))
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _estilizar(self)
+
+    def clean_fecha_compra(self):
+        return _validar_fecha_compra(self.cleaned_data.get("fecha_compra"))

@@ -1,79 +1,4 @@
-{% if materiales %}
-{# Vista de tarjetas: cada material es un «estante» con su nivel de stock y botones de entrada y salida. #}
-<div class="rejilla-materiales">
-  {% for m in materiales %}
-  <article class="tarjeta-material nivel-{{ m.nivel }}">
-    <div class="tarjeta-material-cabeza">
-      <span class="etiqueta-estante">{{ m.codigo }}</span>
-      {% include "inventario/_estado_material.html" %}
-    </div>
-    <a class="nombre-material" href="{% url 'inventario:material_detalle' m.pk %}">{{ m.nombre }}</a>
-    <div>
-      <div class="stock-material mb-2">
-        <span class="cifra">{{ m.stock_actual|floatformat:"-2" }}</span>
-        <span class="unidad">{{ m.get_unidad_medida_display|lower }}</span>
-      </div>
-      {% include "inventario/_barra_nivel.html" %}
-    </div>
-    {% if m.activo and perms.inventario.add_movimientoinventario %}
-    <div class="acciones-material">
-      <button type="button" class="btn btn-sm btn-outline-secondary" {% if m.stock_actual <= 0 %}disabled{% endif %}
-              hx-get="{% url 'inventario:movimiento_rapido' m.pk %}?tipo=SALIDA" hx-target="#modal-movimiento-cuerpo"
-              data-bs-toggle="modal" data-bs-target="#modal-movimiento">Salida</button>
-      <button type="button" class="btn btn-sm btn-outline-secondary"
-              hx-get="{% url 'inventario:movimiento_rapido' m.pk %}?tipo=ENTRADA" hx-target="#modal-movimiento-cuerpo"
-              data-bs-toggle="modal" data-bs-target="#modal-movimiento">Entrada</button>
-    </div>
-    {% endif %}
-  </article>
-  {% endfor %}
-</div>
-
-{# Vista de lista: lo mismo en una tabla compacta. #}
-<div class="card lista-materiales">
-  <div class="table-responsive">
-    <table class="table table-hover align-middle mb-0">
-      <thead>
-        <tr>
-          <th scope="col">Material</th>
-          <th scope="col" class="d-none d-md-table-cell">Categoría</th>
-          <th scope="col" class="text-end">Stock</th>
-          <th scope="col" class="d-none d-lg-table-cell" style="width: 11rem">Nivel</th>
-          <th scope="col">Estado</th>
-          {% if perms.inventario.add_movimientoinventario %}<th scope="col" class="text-end">Acciones</th>{% endif %}
-        </tr>
-      </thead>
-      <tbody>
-        {% for m in materiales %}
-        <tr class="{% if not m.activo %}text-body-secondary{% endif %}">
-          <td>
-            <a class="fw-semibold text-reset" href="{% url 'inventario:material_detalle' m.pk %}">{{ m.nombre }}</a>
-            <span class="etiqueta-estante mt-1">{{ m.codigo }}</span>
-          </td>
-          <td class="d-none d-md-table-cell">{{ m.categoria }}</td>
-          <td class="text-end text-nowrap"><span class="fw-semibold">{{ m.stock_actual|floatformat:"-2" }}</span> <span class="small text-body-secondary">{{ m.get_unidad_medida_display|lower }}</span>
-            <div class="small text-body-secondary d-lg-none">mín. {{ m.stock_minimo|floatformat:"-2" }}</div></td>
-          <td class="d-none d-lg-table-cell">{% include "inventario/_barra_nivel.html" with compacta=True %}</td>
-          <td>{% include "inventario/_estado_material.html" %}</td>
-          {% if perms.inventario.add_movimientoinventario %}
-          <td class="text-end text-nowrap">
-            {% if m.activo %}
-            <button type="button" class="btn btn-sm btn-outline-secondary" title="Salida" {% if m.stock_actual <= 0 %}disabled{% endif %}
-                    hx-get="{% url 'inventario:movimiento_rapido' m.pk %}?tipo=SALIDA" hx-target="#modal-movimiento-cuerpo"
-                    data-bs-toggle="modal" data-bs-target="#modal-movimiento"><i class="bi bi-dash-lg" aria-hidden="true"></i><span class="visually-hidden">Salida</span></button>
-            <button type="button" class="btn btn-sm btn-outline-secondary" title="Entrada"
-                    hx-get="{% url 'inventario:movimiento_rapido' m.pk %}?tipo=ENTRADA" hx-target="#modal-movimiento-cuerpo"
-                    data-bs-toggle="modal" data-bs-target="#modal-movimiento"><i class="bi bi-plus-lg" aria-hidden="true"></i><span class="visually-hidden">Entrada</span></button>
-            {% endif %}
-          </td>
-          {% endif %}
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</div>
-{# Vista de planilla: el mismo formato de la «Lista y control de útiles» que usa la oficina en Excel. #}
+{# Planilla de existencias con el formato del Excel «Lista y control de útiles». Cada fila se guarda sola al cambiar una celda. #}
 <div class="planilla-utiles">
   <div class="planilla-titulo">LISTA Y CONTROL DE ÚTILES – OFICINA, CAFETERÍA Y LIMPIEZA</div>
   <div class="planilla-datos">
@@ -82,7 +7,11 @@
     <span class="ms-md-auto"><strong>Multivisas / T&amp;T</strong></span>
   </div>
   <div class="table-responsive">
-    <table class="table table-sm align-middle mb-0 planilla-tabla">
+    <table class="table table-sm align-middle mb-0 planilla-tabla{% if editable %} planilla-editable{% endif %}">
+      <colgroup>
+        <col class="col-n"><col class="col-cat"><col><col class="col-unidad"><col class="col-num"><col class="col-num"><col class="col-num">
+        <col class="col-estado"><col class="col-fecha"><col class="col-resp"><col class="col-acc">
+      </colgroup>
       <thead>
         <tr>
           <th scope="col" class="text-center">N°</th>
@@ -95,14 +24,47 @@
           <th scope="col" class="text-center">Estado</th>
           <th scope="col" class="text-center" title="Fecha del último movimiento">Fecha</th>
           <th scope="col" title="Quién hizo el último movimiento">Responsable</th>
+          <th scope="col" class="text-center">Acciones</th>
         </tr>
       </thead>
       <tbody>
         {% for m in planilla %}
+        {% if editable and m.activo %}
+        <tr data-fila="{{ m.pk }}" hx-post="{% url 'inventario:planilla_guardar' m.pk %}" hx-trigger="change" hx-include="this" hx-swap="none" hx-sync="this:queue last" hx-disinherit="*">
+          <td class="text-center">{{ forloop.counter }}<input type="hidden" name="stock_visto" value="{{ m.stock_txt }}"></td>
+          <td><input name="categoria" value="{{ m.categoria.nombre }}" list="categorias-bodega" maxlength="80" aria-label="Categoría de {{ m.nombre }}" autocomplete="off"></td>
+          <td class="celda-producto">
+            <div class="d-flex align-items-center">
+              <input name="nombre" value="{{ m.nombre }}" maxlength="120" aria-label="Nombre del producto" autocomplete="off">
+              <a class="ir-ficha" href="{% url 'inventario:material_detalle' m.pk %}" title="Ficha, compras e historial de {{ m.nombre }}" tabindex="-1"><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i><span class="visually-hidden">Ficha de {{ m.nombre }}</span></a>
+            </div>
+            <div class="planilla-error" data-error hidden></div>
+          </td>
+          <td>
+            <select name="unidad" aria-label="Unidad de {{ m.nombre }}">
+              {% for valor, texto in unidades %}<option value="{{ valor }}" {% if valor == m.unidad_medida %}selected{% endif %}>{{ texto }}</option>{% endfor %}
+            </select>
+          </td>
+          <td><input name="stock" type="number" min="0" step="any" inputmode="decimal" class="text-end" value="{{ m.stock_txt }}" aria-label="Stock actual de {{ m.nombre }}"></td>
+          <td><input name="minimo" type="number" min="0" step="any" inputmode="decimal" class="text-end" value="{{ m.minimo_txt }}" aria-label="Stock mínimo de {{ m.nombre }}"></td>
+          <td class="text-end" data-celda="comprar">{{ m.cantidad_a_comprar|floatformat:"-2" }}</td>
+          <td class="text-center planilla-estado estado-{{ m.estado_lista|lower }}" data-celda="estado">{{ m.estado_lista }}</td>
+          <td class="text-center text-nowrap" data-celda="fecha">{{ m.ultimo_fecha|date:"d/m/Y"|default:"—" }}</td>
+          <td data-celda="responsable">{{ m.ultimo_responsable|default:"—" }}</td>
+          <td class="text-nowrap acciones-planilla">
+            <button type="button" class="btn btn-sm btn-outline-success" title="Llegó una compra de este producto"
+                    hx-get="{% url 'inventario:compra_rapida' m.pk %}" hx-target="#modal-movimiento-cuerpo"
+                    data-bs-toggle="modal" data-bs-target="#modal-movimiento">Compré</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" title="Se entregó o se usó" data-saque {% if m.stock_actual <= 0 %}disabled{% endif %}
+                    hx-get="{% url 'inventario:movimiento_rapido' m.pk %}?tipo=SALIDA" hx-target="#modal-movimiento-cuerpo"
+                    data-bs-toggle="modal" data-bs-target="#modal-movimiento">Saqué</button>
+          </td>
+        </tr>
+        {% else %}
         <tr class="{% if not m.activo %}text-body-secondary{% endif %}">
           <td class="text-center">{{ forloop.counter }}</td>
           <td>{{ m.categoria }}</td>
-          <td><a class="text-reset" href="{% url 'inventario:material_detalle' m.pk %}">{{ m.nombre }}</a>{% if not m.activo %} <span class="small">(inactivo)</span>{% endif %}</td>
+          <td><a class="text-reset" href="{% url 'inventario:material_detalle' m.pk %}">{{ m.nombre }}</a>{% if not m.activo %} <span class="badge bg-secondary-subtle text-secondary-emphasis">inactivo</span>{% endif %}</td>
           <td>{{ m.get_unidad_medida_display }}</td>
           <td class="text-end">{{ m.stock_actual|floatformat:"-2" }}</td>
           <td class="text-end">{{ m.stock_minimo|floatformat:"-2" }}</td>
@@ -110,38 +72,43 @@
           <td class="text-center planilla-estado estado-{{ m.estado_lista|lower }}">{{ m.estado_lista }}</td>
           <td class="text-center text-nowrap">{{ m.ultimo_fecha|date:"d/m/Y"|default:"—" }}</td>
           <td>{{ m.ultimo_responsable|default:"—" }}</td>
+          <td class="text-center"><a class="btn btn-sm btn-link" href="{% url 'inventario:material_detalle' m.pk %}">{% if m.activo %}Ver{% else %}Reactivar…{% endif %}</a></td>
         </tr>
+        {% endif %}
+        {% empty %}
+        <tr><td colspan="11" class="text-center text-body-secondary py-4">
+          {% if q or categoria or estado %}Ningún producto coincide con el filtro.{% else %}Todavía no hay productos: escríbalos en la fila de abajo o suba el Excel de la lista de útiles.{% endif %}
+        </td></tr>
         {% endfor %}
       </tbody>
+      {% if puede_agregar and estado != "inactivos" %}
+      <tfoot>
+        <tr class="planilla-nueva" data-nueva>
+          <td class="text-center"><i class="bi bi-plus-lg" aria-hidden="true"></i></td>
+          <td><input name="categoria" list="categorias-bodega" maxlength="80" placeholder="Categoría" aria-label="Categoría del producto nuevo" autocomplete="off"></td>
+          <td class="celda-producto">
+            <input name="nombre" maxlength="120" placeholder="Producto nuevo…" aria-label="Nombre del producto nuevo" autocomplete="off" class="w-100">
+            <div class="planilla-error" data-error hidden></div>
+          </td>
+          <td>
+            <select name="unidad" aria-label="Unidad del producto nuevo">
+              {% for valor, texto in unidades %}<option value="{{ valor }}">{{ texto }}</option>{% endfor %}
+            </select>
+          </td>
+          <td><input name="stock" type="number" min="0" step="any" inputmode="decimal" class="text-end" placeholder="0" aria-label="Stock actual del producto nuevo"></td>
+          <td><input name="minimo" type="number" min="0" step="any" inputmode="decimal" class="text-end" placeholder="0" aria-label="Stock mínimo del producto nuevo"></td>
+          <td colspan="4" class="small text-body-secondary">Escriba los datos y pulse Agregar o <kbd>Enter</kbd>.</td>
+          <td class="text-center">
+            <button type="button" class="btn btn-sm btn-primary" data-agregar
+                    hx-post="{% url 'inventario:planilla_agregar' %}" hx-include="closest tr" hx-swap="none">Agregar</button>
+          </td>
+        </tr>
+      </tfoot>
+      {% endif %}
     </table>
   </div>
-
-  <div class="planilla-titulo planilla-titulo-resumen mt-4">RESUMEN DE ABASTECIMIENTO</div>
-  <div class="table-responsive">
-    <table class="table table-sm align-middle mb-0 planilla-tabla planilla-resumen">
-      <thead>
-        <tr><th scope="col">Categoría</th><th scope="col" class="text-end">Total productos</th><th scope="col" class="text-end">Por reabastecer</th><th scope="col" class="text-end">Agotados</th></tr>
-      </thead>
-      <tbody>
-        {% for fila in resumen_categorias %}
-        <tr><td>{{ fila.categoria }}</td><td class="text-end">{{ fila.total }}</td><td class="text-end">{{ fila.reabastecer }}</td><td class="text-end">{{ fila.agotados }}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  <p class="small text-body-secondary mt-2 mb-0">Fecha y Responsable son los del último movimiento de cada producto. Para tener esta misma lista en Excel o PDF use «Lista de útiles» arriba.</p>
 </div>
-
-<p class="text-body-secondary small mt-2">{{ materiales|length }} material{{ materiales|length|pluralize:"es" }}.</p>
-{% elif q or categoria or estado %}
-<div class="bodega-vacia">
-  <p class="mb-0">No hay materiales que coincidan con la búsqueda.</p>
-</div>
-{% else %}
-<div class="bodega-vacia">
-  <p class="fw-semibold text-body mb-1">Todavía no hay materiales</p>
-  <p class="text-body-secondary mb-3">Registre los suministros de oficina para controlar cuánto hay de cada uno.</p>
-  {% if perms.inventario.add_material %}<a href="{% url 'inventario:material_crear' %}" class="btn btn-primary">Registrar el primer material</a>{% endif %}
-</div>
-{% endif %}
-{% if oob %}{% include "inventario/_resumen_bodega.html" %}{% endif %}
+<p class="text-body-secondary small mt-2 mb-0">
+  {{ materiales|length }} producto{{ materiales|length|pluralize }}{% if estado or q or categoria %} con el filtro{% endif %}.
+  «Fecha» y «Responsable» son del último movimiento de cada producto.
+</p>

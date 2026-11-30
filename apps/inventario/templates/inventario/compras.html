@@ -9,12 +9,9 @@
     y cuándo toca volver a pedir.
   </p>
   <div class="d-flex flex-wrap gap-2">
-    {% if perms.inventario.add_movimientoinventario %}
-    <a href="{% url 'inventario:compra_crear' %}" class="btn btn-primary"><i class="bi bi-cart-plus me-1" aria-hidden="true"></i>Registrar compra</a>
-    {% endif %}
     <div class="dropdown">
       <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
-        <i class="bi bi-download me-1" aria-hidden="true"></i>Descargar reporte
+        <i class="bi bi-download me-1" aria-hidden="true"></i>Descargar reporte de duración
       </button>
       <ul class="dropdown-menu dropdown-menu-end">
         <li><a class="dropdown-item" href="{% url 'inventario:compras_descargar' 'xlsx' %}{% if consulta %}?{{ consulta }}{% endif %}"><i class="bi bi-file-earmark-excel me-2 text-success" aria-hidden="true"></i>Excel (.xlsx)</a></li>

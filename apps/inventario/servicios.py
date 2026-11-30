@@ -104,6 +104,68 @@ def registrar_movimiento(material: Material, tipo: str, cantidad: Decimal, motiv
     return movimiento
 
 
+# --------------------------------------------------------------------------- planilla editable (como el Excel)
+MOTIVO_PLANILLA = "Conteo físico · corrección en la planilla"
+
+
+def _nombre_libre(nombre: str, excluir=None) -> str:
+    nombre = " ".join((nombre or "").split())
+    if not nombre:
+        raise ValidationError({"nombre": "Escriba el nombre del producto."})
+    repetido = Material.objects.filter(nombre__iexact=nombre).exclude(pk=excluir).first()
+    if repetido:
+        raise ValidationError({"nombre": f"Ya existe «{repetido.nombre}»."})
+    return nombre
+
+
+def _categoria_de(texto: str) -> CategoriaMaterial:
+    if not " ".join((texto or "").split()):
+        raise ValidationError({"categoria": "Escriba la categoría."})
+    return categoria_por_nombre(texto)
+
+
+@transaction.atomic
+def guardar_fila(material: Material, datos: dict, usuario=None) -> Material:
+    """
+    Guarda una fila de la planilla: nombre, categoría, unidad, mínimo y stock.
+    Si el stock escrito es distinto del que hay, se registra un ajuste por conteo físico.
+    `stock_visto` es el stock que tenía la pantalla: si otra persona movió el material
+    mientras tanto, no se pisa su movimiento y se pide revisar.
+    """
+    actual = Material.objects.select_for_update().get(pk=material.pk)
+    if not actual.activo:
+        raise ValidationError("El producto está inactivo: reactívelo desde su ficha para editarlo.")
+    nombre = _nombre_libre(datos["nombre"], excluir=actual.pk)
+    categoria = _categoria_de(datos["categoria"])
+    stock, visto = datos["stock"], datos.get("stock_visto")
+    if stock != actual.stock_actual and visto is not None and visto != actual.stock_actual:
+        raise ValidationError({"stock": f"Mientras editaba se registró otro movimiento: ahora hay "
+                                        f"{actual.stock_actual.normalize():f}. Revise y vuelva a escribirlo."})
+
+    cambios = []
+    for campo, valor in (("nombre", nombre), ("categoria", categoria), ("unidad_medida", datos["unidad"]),
+                         ("stock_minimo", datos["minimo"])):
+        if getattr(actual, campo) != valor:
+            setattr(actual, campo, valor)
+            cambios.append(campo)
+    if cambios:
+        actual.save(update_fields=cambios + ["actualizado_en"])
+    if stock != actual.stock_actual:
+        diferencia = stock - actual.stock_actual
+        tipo = Tipo.AJUSTE_POSITIVO if diferencia > 0 else Tipo.AJUSTE_NEGATIVO
+        registrar_movimiento(actual, tipo, abs(diferencia), MOTIVO_PLANILLA, usuario)
+    actual.refresh_from_db()
+    return actual
+
+
+@transaction.atomic
+def agregar_fila(datos: dict, usuario=None) -> Material:
+    """Producto nuevo desde la última fila de la planilla (su stock entra como «Stock inicial»)."""
+    material = Material(nombre=_nombre_libre(datos["nombre"]), categoria=_categoria_de(datos["categoria"]),
+                        unidad_medida=datos["unidad"], stock_minimo=datos.get("minimo") or 0)
+    return crear_material(material, datos.get("stock") or None, usuario)
+
+
 @transaction.atomic
 def registrar_compra(material: Material, fecha_compra, cantidad: Decimal, *, proveedor: str = "", observacion: str = "",
                      sumar_al_stock: bool = True, usuario=None) -> CompraSuministro:

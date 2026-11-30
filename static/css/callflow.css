@@ -2179,9 +2179,6 @@ a.enlace-modulo:hover { background: var(--cf-fondo); color: var(--bs-body-color)
 #tabla-materiales.htmx-request { opacity: .6; transition: opacity 150ms ease; }
 .vista-bodega[data-vista-actual="tarjetas"] .lista-materiales { display: none; }
 .vista-bodega[data-vista-actual="lista"] .rejilla-materiales { display: none; }
-.vista-bodega[data-vista-actual="planilla"] .rejilla-materiales,
-.vista-bodega[data-vista-actual="planilla"] .lista-materiales { display: none; }
-.vista-bodega:not([data-vista-actual="planilla"]) .planilla-utiles { display: none; }
 /* Planilla con el formato del Excel «Lista y control de útiles» (mismos azules y colores de estado). */
 .planilla-utiles { background: var(--bs-body-bg); border: 1px solid var(--bodega-borde); border-radius: var(--bodega-radio); padding: 12px; }
 .planilla-titulo { background: #1F4E78; color: #fff; font-weight: 700; font-size: 1.05rem; text-align: center; padding: 8px 12px; border-radius: 4px; }
@@ -2195,6 +2192,51 @@ a.enlace-modulo:hover { background: var(--cf-fondo); color: var(--bs-body-color)
 .planilla-estado.estado-ok { background: #D9EAD3 !important; }
 .planilla-resumen { max-width: 40rem; }
 .planilla-titulo-resumen { max-width: 40rem; }
+/* Planilla editable: las celdas parecen de Excel (sin borde propio) y se marcan al enfocarlas. */
+.planilla-utiles .table-responsive { position: relative; }  /* que nada de la tabla se salga del área que se desplaza */
+.planilla-editable { table-layout: fixed; min-width: 68rem; }  /* columnas fijas: ~13rem quedan para el producto */
+.planilla-editable .col-n { width: 2rem; }
+.planilla-editable .col-cat { width: 6.6rem; }
+.planilla-editable .col-unidad { width: 6.2rem; }
+.planilla-editable .col-num { width: 4.4rem; }
+.planilla-editable .col-estado { width: 7rem; }
+.planilla-editable .col-fecha { width: 6rem; }
+.planilla-editable .col-resp { width: 6.6rem; }
+.planilla-editable .col-acc { width: 8rem; }
+.planilla-editable thead th { font-size: .78rem; line-height: 1.15; white-space: normal; }
+.planilla-editable td { padding: 0; overflow: hidden; }
+.planilla-editable td[data-celda=responsable] { font-size: .8rem; line-height: 1.15; }
+.planilla-editable .ir-ficha { flex: 0 0 auto; padding: 0 6px; color: var(--bs-secondary-color); opacity: .45; }
+.planilla-editable tr:hover .ir-ficha, .planilla-editable .ir-ficha:focus { opacity: 1; color: #4472C4; }
+.planilla-editable td:not(:has(input, select)) { padding: 4px 6px; }
+.planilla-editable input, .planilla-editable select { width: 100%; min-width: 0; border: 0; background: transparent; color: inherit;
+  padding: 5px 6px; font: inherit; border-radius: 0; }
+.planilla-editable input:hover, .planilla-editable select:hover { background: var(--bs-tertiary-bg); }
+.planilla-editable input:focus, .planilla-editable select:focus { outline: 2px solid #4472C4; outline-offset: -2px; background: var(--bs-body-bg); }
+.planilla-editable input.is-invalid, .planilla-editable select.is-invalid { outline: 2px solid var(--bs-danger); outline-offset: -2px; background: var(--bs-danger-bg-subtle); }
+.planilla-editable input[type=number]::-webkit-inner-spin-button { opacity: .4; }
+.planilla-error { color: var(--bs-danger-text-emphasis); font-size: .78rem; padding: 0 6px 4px; }
+.planilla-editable tr.htmx-request { opacity: .7; }
+.planilla-editable tr.fila-guardada > td { animation: fila-guardada 1.2s ease-out; }
+@keyframes fila-guardada { from { background-color: rgba(25, 135, 84, .18); } to { background-color: transparent; } }
+.planilla-editable .acciones-planilla { padding: 3px 6px !important; }
+.acciones-planilla .btn-sm { --bs-btn-padding-y: .1rem; --bs-btn-padding-x: .4rem; --bs-btn-font-size: .78rem; }
+.planilla-nueva td { background: var(--bs-tertiary-bg) !important; }
+.planilla-nueva input::placeholder { color: var(--bs-secondary-color); font-style: italic; }
+.ayuda-planilla kbd { font-size: .72rem; padding: 1px 4px; }
+
+/* Cifras de la bodega: cada una filtra la planilla. */
+.indicadores-bodega { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.indicadores-bodega .indicador { display: flex; align-items: baseline; gap: 8px; padding: 10px 14px; text-decoration: none; color: inherit;
+  background: var(--bs-body-bg); border: 1px solid var(--bodega-borde); border-radius: var(--bodega-radio); }
+.indicadores-bodega .indicador:hover { border-color: var(--bs-border-color); }
+.indicadores-bodega .indicador.activo { border-color: #4472C4; box-shadow: inset 0 0 0 1px #4472C4; }
+.indicadores-bodega .cifra { font-size: 1.5rem; font-weight: 700; line-height: 1; }
+.indicadores-bodega .etiqueta { font-size: .85rem; color: var(--bs-secondary-color); }
+.indicadores-bodega .tono-reabastecer .cifra { color: #B7791F; }
+.indicadores-bodega .tono-agotado .cifra { color: var(--bs-danger); }
+.indicadores-bodega .tono-pedir .cifra { color: #4472C4; }
+@media (max-width: 575.98px) { .indicadores-bodega { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .rejilla-materiales { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
 .tarjeta-material { display: flex; flex-direction: column; gap: 12px; padding: 16px;
   background: var(--bs-body-bg); border: 1px solid var(--bodega-borde); border-radius: var(--bodega-radio); transition: border-color 150ms ease; }
