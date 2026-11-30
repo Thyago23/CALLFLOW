@@ -43,8 +43,12 @@ def materiales(request):
     elif estado == "activos":
         qs = qs.filter(activo=True)
 
+    materiales_lista = _con_ultimo_movimiento(qs)
     contexto = {
-        "materiales": qs, "q": texto, "categoria": categoria, "estado": estado,
+        "materiales": materiales_lista, "q": texto, "categoria": categoria, "estado": estado,
+        "planilla": sorted(materiales_lista, key=lambda m: (m.categoria.nombre.lower(), m.nombre.lower())),
+        "resumen_categorias": _resumen_por_categoria(materiales_lista),
+        "hoy": timezone.localdate(),
         "categorias": CategoriaMaterial.objects.annotate(
             n=Count("materiales", filter=Q(materiales__activo=True))).filter(n__gt=0).order_by("nombre"),
         "bajos": servicios.materiales_stock_bajo().order_by("stock_actual", "nombre"),
@@ -53,6 +57,32 @@ def materiales(request):
     }
     plantilla = "inventario/_materiales_tabla.html" if _es_htmx(request) else "inventario/materiales.html"
     return render(request, plantilla, contexto)
+
+
+def _con_ultimo_movimiento(qs) -> list:
+    """Agrega a cada material la fecha y el responsable de su último movimiento (columnas Fecha y Responsable de la planilla)."""
+    from django.contrib.auth import get_user_model
+    from django.db.models import OuterRef, Subquery
+
+    ultimo = MovimientoInventario.objects.filter(material=OuterRef("pk")).order_by("-fecha", "-pk")
+    materiales = list(qs.annotate(ultimo_fecha=Subquery(ultimo.values("fecha")[:1]),
+                                  ultimo_responsable_id=Subquery(ultimo.values("responsable")[:1])))
+    ids = {m.ultimo_responsable_id for m in materiales if m.ultimo_responsable_id}
+    nombres = {u.pk: u.get_full_name() or u.get_username() for u in get_user_model().objects.filter(pk__in=ids)}
+    for m in materiales:
+        m.ultimo_responsable = nombres.get(m.ultimo_responsable_id, "")
+    return materiales
+
+
+def _resumen_por_categoria(materiales) -> list[dict]:
+    """Como la hoja «Resumen» del Excel: productos, por reabastecer y agotados de cada categoría."""
+    resumen = {}
+    for m in materiales:
+        fila = resumen.setdefault(m.categoria.nombre, {"categoria": m.categoria.nombre, "total": 0, "reabastecer": 0, "agotados": 0})
+        fila["total"] += 1
+        fila["reabastecer"] += m.estado_lista == "REABASTECER"
+        fila["agotados"] += m.estado_lista == "AGOTADO"
+    return sorted(resumen.values(), key=lambda f: f["categoria"].lower())
 
 
 def _guardar_material(request, form, nuevo: bool):

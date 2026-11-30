@@ -2179,6 +2179,22 @@ a.enlace-modulo:hover { background: var(--cf-fondo); color: var(--bs-body-color)
 #tabla-materiales.htmx-request { opacity: .6; transition: opacity 150ms ease; }
 .vista-bodega[data-vista-actual="tarjetas"] .lista-materiales { display: none; }
 .vista-bodega[data-vista-actual="lista"] .rejilla-materiales { display: none; }
+.vista-bodega[data-vista-actual="planilla"] .rejilla-materiales,
+.vista-bodega[data-vista-actual="planilla"] .lista-materiales { display: none; }
+.vista-bodega:not([data-vista-actual="planilla"]) .planilla-utiles { display: none; }
+/* Planilla con el formato del Excel «Lista y control de útiles» (mismos azules y colores de estado). */
+.planilla-utiles { background: var(--bs-body-bg); border: 1px solid var(--bodega-borde); border-radius: var(--bodega-radio); padding: 12px; }
+.planilla-titulo { background: #1F4E78; color: #fff; font-weight: 700; font-size: 1.05rem; text-align: center; padding: 8px 12px; border-radius: 4px; }
+.planilla-datos { display: flex; flex-wrap: wrap; gap: 4px 24px; padding: 10px 2px; font-size: .9rem; }
+.planilla-tabla { --bs-table-bg: transparent; font-size: .88rem; }
+.planilla-tabla th, .planilla-tabla td { border: 1px solid var(--bs-border-color); }
+.planilla-tabla thead th { background: #4472C4; color: #fff; font-weight: 600; vertical-align: middle; }
+.planilla-estado { font-weight: 600; color: #1f1f1f; }
+.planilla-estado.estado-agotado { background: #F4CCCC !important; }
+.planilla-estado.estado-reabastecer { background: #FFF2CC !important; }
+.planilla-estado.estado-ok { background: #D9EAD3 !important; }
+.planilla-resumen { max-width: 40rem; }
+.planilla-titulo-resumen { max-width: 40rem; }
 .rejilla-materiales { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
 .tarjeta-material { display: flex; flex-direction: column; gap: 12px; padding: 16px;
   background: var(--bs-body-bg); border: 1px solid var(--bodega-borde); border-radius: var(--bodega-radio); transition: border-color 150ms ease; }

@@ -73,6 +73,65 @@
     </table>
   </div>
 </div>
+{# Vista de planilla: el mismo formato de la «Lista y control de útiles» que usa la oficina en Excel. #}
+<div class="planilla-utiles">
+  <div class="planilla-titulo">LISTA Y CONTROL DE ÚTILES – OFICINA, CAFETERÍA Y LIMPIEZA</div>
+  <div class="planilla-datos">
+    <span><strong>Fecha de control:</strong> {{ hoy|date:"d/m/Y" }}</span>
+    <span><strong>Responsable:</strong> {{ request.user.get_full_name|default:request.user.username }}</span>
+    <span class="ms-md-auto"><strong>Multivisas / T&amp;T</strong></span>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0 planilla-tabla">
+      <thead>
+        <tr>
+          <th scope="col" class="text-center">N°</th>
+          <th scope="col">Categoría</th>
+          <th scope="col">Útil / Producto</th>
+          <th scope="col">Unidad</th>
+          <th scope="col" class="text-end">Stock actual</th>
+          <th scope="col" class="text-end">Stock mínimo</th>
+          <th scope="col" class="text-end">Cantidad a comprar</th>
+          <th scope="col" class="text-center">Estado</th>
+          <th scope="col" class="text-center" title="Fecha del último movimiento">Fecha</th>
+          <th scope="col" title="Quién hizo el último movimiento">Responsable</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for m in planilla %}
+        <tr class="{% if not m.activo %}text-body-secondary{% endif %}">
+          <td class="text-center">{{ forloop.counter }}</td>
+          <td>{{ m.categoria }}</td>
+          <td><a class="text-reset" href="{% url 'inventario:material_detalle' m.pk %}">{{ m.nombre }}</a>{% if not m.activo %} <span class="small">(inactivo)</span>{% endif %}</td>
+          <td>{{ m.get_unidad_medida_display }}</td>
+          <td class="text-end">{{ m.stock_actual|floatformat:"-2" }}</td>
+          <td class="text-end">{{ m.stock_minimo|floatformat:"-2" }}</td>
+          <td class="text-end">{{ m.cantidad_a_comprar|floatformat:"-2" }}</td>
+          <td class="text-center planilla-estado estado-{{ m.estado_lista|lower }}">{{ m.estado_lista }}</td>
+          <td class="text-center text-nowrap">{{ m.ultimo_fecha|date:"d/m/Y"|default:"—" }}</td>
+          <td>{{ m.ultimo_responsable|default:"—" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="planilla-titulo planilla-titulo-resumen mt-4">RESUMEN DE ABASTECIMIENTO</div>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0 planilla-tabla planilla-resumen">
+      <thead>
+        <tr><th scope="col">Categoría</th><th scope="col" class="text-end">Total productos</th><th scope="col" class="text-end">Por reabastecer</th><th scope="col" class="text-end">Agotados</th></tr>
+      </thead>
+      <tbody>
+        {% for fila in resumen_categorias %}
+        <tr><td>{{ fila.categoria }}</td><td class="text-end">{{ fila.total }}</td><td class="text-end">{{ fila.reabastecer }}</td><td class="text-end">{{ fila.agotados }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="small text-body-secondary mt-2 mb-0">Fecha y Responsable son los del último movimiento de cada producto. Para tener esta misma lista en Excel o PDF use «Lista de útiles» arriba.</p>
+</div>
+
 <p class="text-body-secondary small mt-2">{{ materiales|length }} material{{ materiales|length|pluralize:"es" }}.</p>
 {% elif q or categoria or estado %}
 <div class="bodega-vacia">

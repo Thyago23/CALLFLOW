@@ -90,6 +90,19 @@ class Material(ModeloBase):
     def minimo_porcentaje(self) -> int | None:
         return 33 if self._tope_barra is not None else None
 
+    # Mismas reglas que las fórmulas de la «Lista y control de útiles» (Excel de la oficina).
+    @property
+    def estado_lista(self) -> str:
+        """AGOTADO, REABASTECER u OK."""
+        if self.stock_actual <= 0:
+            return "AGOTADO"
+        return "REABASTECER" if self.stock_actual <= self.stock_minimo else "OK"
+
+    @property
+    def cantidad_a_comprar(self):
+        """Lo que falta para llegar al mínimo (nunca negativo)."""
+        return max(self.stock_minimo - self.stock_actual, 0)
+
 
 class MovimientoInventario(models.Model):
     """

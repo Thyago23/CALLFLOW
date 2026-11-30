@@ -549,3 +549,29 @@ class ComprasDuracionTests(BaseInventario):
         self.client.force_login(self.vendedor)
         for nombre, args in [("compras", []), ("compra_crear", []), ("compras_descargar", ["xlsx"])]:
             self.assertEqual(self.client.get(reverse(f"inventario:{nombre}", args=args)).status_code, 403)
+
+
+class PlanillaTests(BaseInventario):
+    """Vista «Planilla» de la bodega con el formato del Excel «Lista y control de útiles»."""
+
+    def test_estado_y_cantidad_a_comprar_como_el_excel(self):
+        agotado = self.material("Clips", minimo=0, inicial=None)
+        bajo = self.material("Grapas", minimo=5, inicial=D("3"))
+        ok = self.material("Resma A4", minimo=5, inicial=D("20"))
+        self.assertEqual([m.estado_lista for m in (agotado, bajo, ok)], ["AGOTADO", "REABASTECER", "OK"])
+        self.assertEqual([m.cantidad_a_comprar for m in (agotado, bajo, ok)], [0, 2, 0])
+
+    def test_pantalla_muestra_planilla_y_resumen(self):
+        self.material("Grapas", minimo=5, inicial=D("3"))
+        self.material("Clips", minimo=2, inicial=None)
+        self.client.force_login(self.admin)
+        respuesta = self.client.get(reverse("inventario:materiales"))
+        self.assertContains(respuesta, "LISTA Y CONTROL DE ÚTILES")
+        self.assertContains(respuesta, "RESUMEN DE ABASTECIMIENTO")
+        self.assertContains(respuesta, 'planilla-estado estado-reabastecer">REABASTECER')
+        self.assertContains(respuesta, 'planilla-estado estado-agotado">AGOTADO')
+        grapas = next(m for m in respuesta.context["planilla"] if m.nombre == "Grapas")
+        self.assertEqual(grapas.ultimo_responsable, "gabo.admin")  # hizo la entrada «Stock inicial»
+        self.assertIsNotNone(grapas.ultimo_fecha)
+        self.assertEqual(respuesta.context["resumen_categorias"],
+                         [{"categoria": "Papelería", "total": 2, "reabastecer": 1, "agotados": 1}])
