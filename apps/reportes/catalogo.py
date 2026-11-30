@@ -18,6 +18,11 @@ from apps.core.models import Rol
 
 from .formato import NUMERICOS, formatear
 
+# Código, nombre, módulo y descripción (también los usa la migración que da de alta el reporte).
+DURACION_SUMINISTROS = ("INVENTARIO_DURACION", "Duración de suministros", "ADMINISTRATIVO",
+                        "Cuánto dura cada material entre una compra y el siguiente pedido, con el promedio y la fecha "
+                        "estimada del próximo pedido.")
+
 A, V, C, T, K = Rol.ADMINISTRADOR, Rol.VENDEDOR, Rol.ENCARGADO_CIERRE, Rol.TI, Rol.CONTADOR
 
 
@@ -74,7 +79,7 @@ class Reporte:
 
     def pdf(self, f: dict, usuario, filtros_texto: str) -> bytes:
         if self.codigo in _DOCUMENTOS:
-            return _DOCUMENTOS[self.codigo](f)
+            return _DOCUMENTOS[self.codigo](f, usuario, filtros_texto)
         from .pdf import tabla_pdf
 
         return tabla_pdf(self.nombre, self.tabla(f, usuario), filtros_texto, usuario)
@@ -184,6 +189,23 @@ def _inventario(f, usuario) -> Tabla:
     )
 
 
+def _duracion_suministros(f, usuario) -> Tabla:
+    """Cuánto dura cada suministro entre una compra y el siguiente pedido."""
+    from apps.inventario import duracion
+
+    hoy = timezone.localdate()
+    return duracion.tabla_resumen(duracion.duraciones(categoria=f.get("categoria"), hoy=hoy), hoy)
+
+
+def _duracion_suministros_pdf(f, usuario=None, filtros_texto="") -> bytes:
+    """El PDF lleva el resumen y además cada compra con lo que duró."""
+    from apps.inventario import duracion
+
+    hoy = timezone.localdate()
+    return duracion.generar_pdf(duracion.duraciones(categoria=f.get("categoria"), hoy=hoy), hoy=hoy, usuario=usuario,
+                                filtro=filtros_texto)
+
+
 def _movimientos(f, usuario) -> Tabla:
     """Movimientos de inventario del rango, con totales por tipo."""
     from apps.inventario.models import MovimientoInventario
@@ -270,7 +292,7 @@ def _rol_pago(f, usuario) -> Tabla:
                  notas=[f"{_nombre(e.empleado)} · {e.dias_trabajados} días trabajados. La comisión va en su comprobante aparte."])
 
 
-def _rol_pago_pdf(f) -> bytes:
+def _rol_pago_pdf(f, usuario=None, filtros_texto="") -> bytes:
     from apps.nomina import calculo
 
     return calculo.rol_de_pagos_pdf(calculo.estimar_mes(f["empleado"], *f["mes"]))
@@ -657,12 +679,12 @@ def _ti_errores(f, usuario) -> Tabla:
 _CONSTRUCTORES = {
     "BASES_EFECTIVIDAD": _efectividad_bases, "BASES_GESTION": _gestion_bases,
     "PERSONAL_LISTADO": _personal, "ASISTENCIA_HISTORIAL": _asistencia, "INVENTARIO_STOCK": _inventario,
-    "INVENTARIO_MOVIMIENTOS": _movimientos, "NOMINA_RESUMEN": _nomina, "NOMINA_COMISIONES": _comisiones,
+    "INVENTARIO_MOVIMIENTOS": _movimientos, "INVENTARIO_DURACION": _duracion_suministros, "NOMINA_RESUMEN": _nomina, "NOMINA_COMISIONES": _comisiones,
     "NOMINA_ROL_PAGO": _rol_pago, "VENTAS_PRODUCCION": _produccion, "VENTAS_POR_VENDEDOR": _ventas,
     "VENTAS_FORMULARIOS": _formularios, "CIERRE_PANEL": _metas,
     "TI_EQUIPOS": _ti_equipos, "TI_EVENTOS": _ti_eventos, "TI_CONEXIONES": _ti_conexiones, "TI_ERRORES": _ti_errores,
 }
-_DOCUMENTOS = {"NOMINA_ROL_PAGO": _rol_pago_pdf}  # tienen su propio formato de PDF
+_DOCUMENTOS = {"NOMINA_ROL_PAGO": _rol_pago_pdf, "INVENTARIO_DURACION": _duracion_suministros_pdf}  # tienen su propio formato de PDF
 
 _ESTADOS_EMPLEADO = (("ACTIVO", "Activo"), ("VACACIONES", "Vacaciones"), ("LICENCIA", "Licencia"), ("INACTIVO", "Inactivo"),
                      ("DESVINCULADO", "Desvinculado"))
@@ -682,6 +704,7 @@ REPORTES = {r.codigo: r for r in [
     Reporte("INVENTARIO_MOVIMIENTOS", "Movimientos de inventario", "ADMINISTRATIVO",
             "Entradas, salidas y ajustes de materiales en un rango de fechas.", ("desde", "hasta", "categoria"), (A,),
             icono="arrow-left-right"),
+    Reporte(*DURACION_SUMINISTROS, ("categoria",), (A,), icono="hourglass-split"),
     Reporte("NOMINA_RESUMEN", "Resumen de nómina", "NOMINA",
             "Sueldo, descuentos, anticipos y neto del rol de cada empleado en un mes.", ("mes", "equipo"), (A, K), icono="cash-coin"),
     Reporte("NOMINA_COMISIONES", "Comisiones de vendedores", "NOMINA",

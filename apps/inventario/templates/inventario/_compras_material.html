@@ -1,0 +1,61 @@
+<section class="card mb-4">
+  <div class="card-header bg-body d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <h2 class="h6 mb-0">Compras y duración</h2>
+    {% if material.activo and perms.inventario.add_movimientoinventario %}
+    <a class="btn btn-sm btn-outline-primary" href="{% url 'inventario:compra_crear' %}?material={{ material.pk }}"><i class="bi bi-cart-plus me-1" aria-hidden="true"></i>Registrar compra</a>
+    {% endif %}
+  </div>
+  {% if duracion %}
+  {% with d=duracion %}
+  <div class="card-body border-bottom d-flex flex-wrap gap-4 align-items-center">
+    <div><div class="small text-body-secondary">Suele durar</div><div class="fs-5 fw-semibold">{% if d.promedio is not None %}{{ d.promedio }} día{{ d.promedio|pluralize }}{% else %}—{% endif %}</div></div>
+    <div><div class="small text-body-secondary">Más corta / más larga</div><div class="fs-5 fw-semibold">{% if d.promedio is not None %}{{ d.mas_corta }} / {{ d.mas_larga }}{% else %}—{% endif %}</div></div>
+    <div><div class="small text-body-secondary">Última compra</div><div class="fs-5 fw-semibold">{{ d.ultima_compra|date:"d/m/Y" }}</div><div class="small text-body-secondary">lleva {{ d.dias_desde_ultima }} día{{ d.dias_desde_ultima|pluralize }}</div></div>
+    <div><div class="small text-body-secondary">Próximo pedido estimado</div><div class="fs-5 fw-semibold">{% if d.proximo_pedido %}{{ d.proximo_pedido|date:"d/m/Y" }}{% else %}—{% endif %}</div>{% if d.proximo_pedido %}<div class="small text-body-secondary">{{ d.cuando_pedir }}</div>{% endif %}</div>
+    <div class="ms-lg-auto">{% include "inventario/_estado_duracion.html" %}</div>
+  </div>
+  <div class="table-responsive">
+    <table class="table align-middle mb-0">
+      <thead>
+        <tr>
+          <th scope="col">Fecha de compra</th>
+          <th scope="col" class="text-end">Cantidad</th>
+          <th scope="col" class="d-none d-md-table-cell">Proveedor</th>
+          <th scope="col">Nuevo pedido</th>
+          <th scope="col" class="text-end">Duró</th>
+          <th scope="col" class="d-none d-lg-table-cell text-end">Consumo aprox./día</th>
+          <th scope="col"><span class="visually-hidden">Acciones</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in d.ciclos reversed %}
+        <tr>
+          <td class="text-nowrap">{{ c.compra.fecha_compra|date:"d/m/Y" }}
+            {% if not c.compra.movimiento_id %}<span class="badge bg-secondary-subtle text-secondary-emphasis ms-1" title="Anotada solo como historial: no sumó al stock">historial</span>{% endif %}
+            {% if c.compra.observacion %}<div class="small text-body-secondary">{{ c.compra.observacion }}</div>{% endif %}
+          </td>
+          <td class="text-end text-nowrap">{{ c.compra.cantidad|floatformat:"-2" }}</td>
+          <td class="d-none d-md-table-cell small">{{ c.compra.proveedor|default:"—" }}</td>
+          <td class="text-nowrap">{% if c.en_curso %}<span class="badge bg-primary-subtle text-primary-emphasis">En curso</span>{% else %}{{ c.siguiente_pedido|date:"d/m/Y" }}{% endif %}</td>
+          <td class="text-end text-nowrap">{% if c.en_curso %}<span class="text-body-secondary">lleva {{ c.dias }}</span>{% else %}<span class="fw-semibold">{{ c.dias }}</span>{% endif %} día{{ c.dias|pluralize }}</td>
+          <td class="d-none d-lg-table-cell text-end small">{{ c.consumo_diario|floatformat:"-2"|default:"—" }}</td>
+          <td class="text-end text-nowrap">
+            {% if perms.inventario.add_movimientoinventario %}
+            <a class="btn btn-sm btn-link px-1" href="{% url 'inventario:compra_editar' c.compra.pk %}" title="Editar compra"><i class="bi bi-pencil" aria-hidden="true"></i><span class="visually-hidden">Editar</span></a>
+            {% if not c.compra.movimiento_id %}
+            <form method="post" action="{% url 'inventario:compra_eliminar' c.compra.pk %}" class="d-inline" onsubmit="return confirm('¿Borrar esta compra del historial?');">
+              {% csrf_token %}<button type="submit" class="btn btn-sm btn-link text-danger px-1" title="Borrar compra"><i class="bi bi-trash" aria-hidden="true"></i><span class="visually-hidden">Borrar</span></button>
+            </form>
+            {% endif %}
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endwith %}
+  {% else %}
+  <p class="card-body text-body-secondary mb-0">Sin compras registradas. Desde el segundo pedido se ve cuánto dura este material.</p>
+  {% endif %}
+</section>

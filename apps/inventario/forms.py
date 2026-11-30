@@ -7,7 +7,7 @@ from django import forms
 from apps.core.concurrencia import ControlConcurrencia
 from apps.core.forms import FormularioEstilizado, _estilizar
 
-from .models import CategoriaMaterial, Material, MovimientoInventario
+from .models import CategoriaMaterial, CompraSuministro, Material, MovimientoInventario
 
 _CANTIDAD = {"min_value": Decimal("0.01"), "max_digits": 12, "decimal_places": 2}
 
@@ -100,3 +100,68 @@ class CargarListaForm(FormularioEstilizado, forms.Form):
         if archivo.size > 10 * 1024 * 1024:
             raise forms.ValidationError("El archivo supera los 10 MB.")
         return archivo
+
+
+# --------------------------------------------------------------------------- compras y duración de suministros
+_FECHA = forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
+
+
+def _validar_fecha_compra(fecha):
+    from django.utils import timezone
+
+    if fecha and fecha > timezone.localdate():
+        raise forms.ValidationError("La fecha de compra no puede ser futura.")
+    return fecha
+
+
+class CompraForm(FormularioEstilizado, forms.Form):
+    """Registrar la compra (pedido) de un suministro."""
+
+    material = forms.ModelChoiceField(label="Material", queryset=Material.objects.none(), empty_label="Seleccione…")
+    fecha_compra = forms.DateField(label="Fecha de compra", widget=_FECHA)
+    cantidad = forms.DecimalField(label="Cantidad comprada", **_CANTIDAD,
+                                  widget=forms.NumberInput(attrs={"inputmode": "decimal", "step": "any", "min": "0"}))
+    proveedor = forms.CharField(label="Proveedor", required=False, max_length=120,
+                                widget=forms.TextInput(attrs={"placeholder": "Ej.: Papelería Popular", "autocomplete": "off"}))
+    observacion = forms.CharField(label="Observación", required=False, max_length=255,
+                                  widget=forms.TextInput(attrs={"placeholder": "Ej.: factura 001-123", "autocomplete": "off"}))
+    sumar_al_stock = forms.BooleanField(
+        label="Sumar la cantidad al stock", required=False, initial=True,
+        help_text="Desmárquelo solo para anotar compras pasadas que ya están contadas en el stock.")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["material"].queryset = Material.objects.filter(activo=True).select_related("categoria").order_by("nombre")
+        self.fields["material"].label_from_instance = lambda m: f"{m.nombre} ({m.codigo})"
+        _estilizar(self)
+        self.fields["material"].widget.attrs["class"] = "form-select"
+        self.fields["sumar_al_stock"].widget.attrs["class"] = "form-check-input"
+
+    def clean_fecha_compra(self):
+        return _validar_fecha_compra(self.cleaned_data.get("fecha_compra"))
+
+
+class CompraEditarForm(FormularioEstilizado, forms.ModelForm):
+    """Corregir una compra. La cantidad solo se cambia si la compra no sumó al stock."""
+
+    class Meta:
+        model = CompraSuministro
+        fields = ["fecha_compra", "cantidad", "proveedor", "observacion"]
+        labels = {"fecha_compra": "Fecha de compra", "cantidad": "Cantidad comprada", "proveedor": "Proveedor",
+                  "observacion": "Observación"}
+        widgets = {"fecha_compra": _FECHA}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.movimiento_id:  # su entrada ya está en el libro de movimientos, que no se edita
+            del self.fields["cantidad"]
+        _estilizar(self)
+
+    def clean_fecha_compra(self):
+        return _validar_fecha_compra(self.cleaned_data.get("fecha_compra"))
+
+    def clean_cantidad(self):
+        cantidad = self.cleaned_data.get("cantidad")
+        if cantidad is not None and cantidad <= 0:
+            raise forms.ValidationError("La cantidad comprada debe ser mayor que cero.")
+        return cantidad

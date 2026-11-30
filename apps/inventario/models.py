@@ -124,3 +124,34 @@ class MovimientoInventario(models.Model):
 
     def __str__(self):
         return f"{self.get_tipo_display()} {self.cantidad} · {self.material}"
+
+
+class CompraSuministro(ModeloBase):
+    """
+    Compra (pedido) de un suministro. Sirve para saber cuánto dura cada material:
+    una compra dura desde su fecha hasta la del siguiente pedido del mismo material.
+    Si la compra sumó al stock, queda enlazada a su movimiento de entrada; las compras
+    pasadas que se anotan solo como historial no tienen movimiento.
+    """
+
+    material = models.ForeignKey(Material, on_delete=models.PROTECT, related_name="compras")
+    fecha_compra = models.DateField()
+    cantidad = models.DecimalField(**CANTIDAD)
+    proveedor = models.CharField(max_length=120, blank=True, default="")
+    observacion = models.CharField(max_length=255, blank=True, default="")
+    movimiento = models.OneToOneField(MovimientoInventario, on_delete=models.PROTECT, null=True, blank=True,
+                                      related_name="compra")
+    registrado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                       related_name="+")
+
+    class Meta:
+        verbose_name = "compra de suministro"
+        verbose_name_plural = "compras de suministros"
+        ordering = ["-fecha_compra", "-pk"]
+        indexes = [models.Index(fields=["material", "fecha_compra"], name="compra_material_fecha_idx")]
+        constraints = [
+            models.CheckConstraint(condition=Q(cantidad__gt=0), name="compra_cantidad_positiva"),
+        ]
+
+    def __str__(self):
+        return f"Compra {self.fecha_compra:%d/%m/%Y} · {self.material}"

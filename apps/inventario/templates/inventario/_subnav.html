@@ -27,4 +27,5 @@
 <ul class="nav nav-underline mb-4 subnav-modulo">
   <li class="nav-item"><a class="nav-link {% if seccion == 'materiales' %}active{% endif %}" href="{% url 'inventario:materiales' %}">Existencias</a></li>
   <li class="nav-item"><a class="nav-link {% if seccion == 'movimientos' %}active{% endif %}" href="{% url 'inventario:movimientos' %}">Movimientos</a></li>
+  <li class="nav-item"><a class="nav-link {% if seccion == 'compras' %}active{% endif %}" href="{% url 'inventario:compras' %}">Compras y duración</a></li>
 </ul>

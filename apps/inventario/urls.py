@@ -15,4 +15,9 @@ urlpatterns = [
     path("materiales/<int:pk>/movimiento/", views.movimiento_rapido, name="movimiento_rapido"),
     path("lista/descargar/<str:formato>/", views.lista_descargar, name="lista_descargar"),
     path("lista/cargar/", views.lista_cargar, name="lista_cargar"),
+    path("compras/", views.compras, name="compras"),
+    path("compras/nueva/", views.compra_crear, name="compra_crear"),
+    path("compras/<int:pk>/editar/", views.compra_editar, name="compra_editar"),
+    path("compras/<int:pk>/eliminar/", views.compra_eliminar, name="compra_eliminar"),
+    path("compras/descargar/<str:formato>/", views.compras_descargar, name="compras_descargar"),
 ]

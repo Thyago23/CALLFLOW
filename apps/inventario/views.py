@@ -12,9 +12,9 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
-from . import lista_utiles, servicios
-from .forms import CargarListaForm, MaterialForm, MovimientoForm, MovimientoRapidoForm
-from .models import CategoriaMaterial, Material, MovimientoInventario
+from . import duracion, lista_utiles, servicios
+from .forms import CargarListaForm, CompraEditarForm, CompraForm, MaterialForm, MovimientoForm, MovimientoRapidoForm
+from .models import CategoriaMaterial, CompraSuministro, Material, MovimientoInventario
 
 
 def _es_htmx(request) -> bool:
@@ -102,7 +102,8 @@ def material_editar(request, pk):
 def material_detalle(request, pk):
     material = get_object_or_404(Material.objects.select_related("categoria"), pk=pk)
     movimientos = material.movimientos.select_related("responsable").order_by("-fecha", "-pk")[:200]
-    return render(request, "inventario/material_detalle.html", {"material": material, "movimientos": movimientos})
+    return render(request, "inventario/material_detalle.html", {
+        "material": material, "movimientos": movimientos, "duracion": duracion.duracion_de(material)})
 
 
 @login_required
@@ -288,3 +289,107 @@ def lista_cargar(request):
             request.session[CLAVE_LISTA] = lista.a_dict()
             return _vista_previa(request, lista, form=CargarListaForm())
     return render(request, "inventario/lista_cargar.html", {"form": form})
+
+
+# --------------------------------------------------------------------------- compras y duración de suministros
+# Usan los permisos que ya tiene administración en la bodega: ver materiales para consultar y
+# registrar movimientos para anotar o corregir compras (una compra suma al stock).
+VER_BODEGA = "inventario.view_material"
+GESTIONAR_COMPRAS = "inventario.add_movimientoinventario"
+TIPOS_REPORTE = {"xlsx": TIPOS_ARCHIVO["xlsx"], "pdf": TIPOS_ARCHIVO["pdf"]}
+
+
+def _filtros_duracion(request):
+    categoria = request.GET.get("categoria", "")
+    categoria_obj = CategoriaMaterial.objects.filter(pk=int(categoria)).first() if categoria.isdigit() else None
+    return request.GET.get("q", "").strip(), categoria_obj
+
+
+@login_required
+@permission_required(VER_BODEGA, raise_exception=True)
+def compras(request):
+    """Cuánto dura cada suministro: última compra, duración promedio y cuándo toca volver a pedir."""
+    texto, categoria = _filtros_duracion(request)
+    lista = duracion.duraciones(categoria=categoria, texto=texto)
+    contexto = {
+        "lista": lista, "q": texto, "categoria": str(categoria.pk) if categoria else "",
+        "categorias": CategoriaMaterial.objects.filter(materiales__compras__isnull=False).distinct().order_by("nombre"),
+        "sin_compras": duracion.sin_compras(categoria) if not texto else Material.objects.none(),
+        "vencidos": sum(1 for d in lista if d.nivel == "vencido"),
+        "pronto": sum(1 for d in lista if d.nivel == "pronto"),
+        "consulta": request.GET.urlencode(),
+    }
+    return render(request, "inventario/compras.html", contexto)
+
+
+@login_required
+@permission_required(GESTIONAR_COMPRAS, raise_exception=True)
+def compra_crear(request):
+    """Registra la compra (pedido) de un suministro y, si se indica, la suma al stock."""
+    inicial = {"fecha_compra": timezone.localdate(), "sumar_al_stock": True}
+    if request.GET.get("material", "").isdigit():
+        inicial["material"] = int(request.GET["material"])
+    form = CompraForm(request.POST or None, initial=inicial)
+    if request.method == "POST" and form.is_valid():
+        d = form.cleaned_data
+        try:
+            compra = servicios.registrar_compra(
+                d["material"], d["fecha_compra"], d["cantidad"], proveedor=d["proveedor"], observacion=d["observacion"],
+                sumar_al_stock=d["sumar_al_stock"], usuario=request.user)
+        except ValidationError as error:
+            form.add_error(None, error)
+        else:
+            texto = f"Compra de «{compra.material.nombre}» del {compra.fecha_compra:%d/%m/%Y} registrada"
+            texto += f"; el stock quedó en {compra.movimiento.stock_resultante.normalize():f}." if compra.movimiento else " como historial."
+            messages.success(request, texto)
+            if request.POST.get("seguir"):
+                return redirect("inventario:compra_crear")
+            return redirect("inventario:material_detalle", pk=compra.material_id)
+    return render(request, "inventario/compra_form.html", {"form": form, "nueva": True})
+
+
+@login_required
+@permission_required(GESTIONAR_COMPRAS, raise_exception=True)
+def compra_editar(request, pk):
+    """Corrige la fecha, el proveedor o la observación de una compra (y la cantidad si fue solo historial)."""
+    compra = get_object_or_404(CompraSuministro.objects.select_related("material"), pk=pk)
+    form = CompraEditarForm(request.POST or None, instance=compra)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, f"Compra del {compra.fecha_compra:%d/%m/%Y} actualizada.")
+        return redirect("inventario:material_detalle", pk=compra.material_id)
+    return render(request, "inventario/compra_form.html", {"form": form, "nueva": False, "compra": compra})
+
+
+@login_required
+@permission_required(GESTIONAR_COMPRAS, raise_exception=True)
+@require_POST
+def compra_eliminar(request, pk):
+    compra = get_object_or_404(CompraSuministro, pk=pk)
+    try:
+        servicios.eliminar_compra(compra)
+    except ValidationError as error:
+        messages.error(request, error.messages[0])
+    else:
+        messages.success(request, f"Se borró la compra del {compra.fecha_compra:%d/%m/%Y}.")
+    return redirect("inventario:material_detalle", pk=compra.material_id)
+
+
+@login_required
+@permission_required(VER_BODEGA, raise_exception=True)
+def compras_descargar(request, formato):
+    """Reporte de duración de suministros en Excel o PDF, con los mismos filtros de la pantalla."""
+    if formato not in TIPOS_REPORTE:
+        raise Http404
+    texto, categoria = _filtros_duracion(request)
+    lista = duracion.duraciones(categoria=categoria, texto=texto)
+    hoy = timezone.localdate()
+    filtro = " · ".join(p for p in [f"Categoría: {categoria}" if categoria else "", f"Búsqueda: {texto}" if texto else ""] if p)
+    if formato == "xlsx":
+        contenido = duracion.generar_excel(lista, hoy=hoy, filtro=filtro,
+                                           responsable=request.user.get_full_name() or request.user.get_username())
+    else:
+        contenido = duracion.generar_pdf(lista, hoy=hoy, usuario=request.user, filtro=filtro)
+    respuesta = HttpResponse(contenido, content_type=TIPOS_REPORTE[formato])
+    respuesta["Content-Disposition"] = f'attachment; filename="{duracion.nombre_archivo(hoy, formato)}"'
+    return respuesta

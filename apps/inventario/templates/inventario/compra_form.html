@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block titulo %}{% if nueva %}Registrar compra{% else %}Editar compra{% endif %} · Bodega{% endblock %}
+{% block contenido %}
+<nav aria-label="Ruta" class="mb-2">
+  <ol class="breadcrumb small mb-0">
+    <li class="breadcrumb-item"><a href="{% url 'inventario:materiales' %}">Bodega</a></li>
+    {% if nueva %}
+    <li class="breadcrumb-item"><a href="{% url 'inventario:compras' %}">Compras y duración</a></li>
+    {% else %}
+    <li class="breadcrumb-item"><a href="{% url 'inventario:material_detalle' compra.material_id %}">{{ compra.material.nombre }}</a></li>
+    {% endif %}
+    <li class="breadcrumb-item active" aria-current="page">{% if nueva %}Registrar compra{% else %}Editar compra{% endif %}</li>
+  </ol>
+</nav>
+<header class="cabecera-formulario">
+  <h1 class="h3 mb-1">{% if nueva %}Registrar compra{% else %}Editar compra de {{ compra.material.nombre }}{% endif %}</h1>
+  <p class="text-body-secondary mb-0">
+    {% if nueva %}Anote cada pedido con su fecha: la compra anterior del mismo material se da por terminada ese día y así se sabe cuánto duró.
+    {% else %}Corrija los datos de la compra del {{ compra.fecha_compra|date:"d/m/Y" }}.{% endif %}
+  </p>
+</header>
+
+<div class="contenedor-formulario">
+  {% for error in form.non_field_errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
+  <form method="post" novalidate class="card formulario">
+    {% csrf_token %}
+    <section class="formulario-seccion">
+      <div class="formulario-seccion-info">
+        <span class="formulario-icono" aria-hidden="true"><i class="bi bi-cart3"></i></span>
+        <h2>Compra</h2>
+        <p>Qué se compró, cuándo y cuánto.</p>
+      </div>
+      <div class="row">
+        {% if form.material %}<div class="col-12">{% include "_campo.html" with campo=form.material %}</div>{% endif %}
+        <div class="col-sm-6">{% include "_campo.html" with campo=form.fecha_compra %}</div>
+        {% if form.cantidad %}
+        <div class="col-sm-6">{% include "_campo.html" with campo=form.cantidad %}</div>
+        {% else %}
+        <div class="col-sm-6 mb-3">
+          <div class="form-label">Cantidad comprada</div>
+          <div class="form-control-plaintext">{{ compra.cantidad|floatformat:"-2" }} {{ compra.material.get_unidad_medida_display|lower }}</div>
+          <div class="form-text">Ya sumó al stock: si estaba mal, corríjala con un ajuste.</div>
+        </div>
+        {% endif %}
+        <div class="col-sm-6">{% include "_campo.html" with campo=form.proveedor %}</div>
+        <div class="col-sm-6">{% include "_campo.html" with campo=form.observacion %}</div>
+      </div>
+      {% if form.sumar_al_stock %}
+      <div class="form-check mt-1">
+        {{ form.sumar_al_stock }}
+        <label class="form-check-label" for="{{ form.sumar_al_stock.id_for_label }}">{{ form.sumar_al_stock.label }}</label>
+        <div class="form-text">{{ form.sumar_al_stock.help_text }}</div>
+      </div>
+      {% endif %}
+    </section>
+
+    <div class="formulario-acciones">
+      <span class="small text-body-secondary d-none d-sm-inline"><span class="text-danger">*</span> Campo obligatorio</span>
+      <a href="{% if nueva %}{% url 'inventario:compras' %}{% else %}{% url 'inventario:material_detalle' compra.material_id %}{% endif %}" class="btn btn-outline-secondary ms-auto">Cancelar</a>
+      {% if nueva %}<button type="submit" name="seguir" value="1" class="btn btn-outline-primary">Guardar y registrar otra</button>{% endif %}
+      <button type="submit" class="btn btn-primary"><i class="bi bi-check2" aria-hidden="true"></i> {% if nueva %}Registrar compra{% else %}Guardar cambios{% endif %}</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

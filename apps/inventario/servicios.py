@@ -14,7 +14,7 @@ from django.db import DatabaseError, connection, transaction
 from django.db.models import Count, F, Q
 from django.utils import timezone
 
-from .models import CategoriaMaterial, Material, MovimientoInventario
+from .models import CategoriaMaterial, CompraSuministro, Material, MovimientoInventario
 
 Tipo = MovimientoInventario.Tipo
 TIPOS_QUE_SUMAN = {Tipo.ENTRADA, Tipo.AJUSTE_POSITIVO}
@@ -102,6 +102,37 @@ def registrar_movimiento(material: Material, tipo: str, cantidad: Decimal, motiv
     movimiento.refresh_from_db()  # stock_resultante lo calcula el trigger
     material.refresh_from_db()
     return movimiento
+
+
+@transaction.atomic
+def registrar_compra(material: Material, fecha_compra, cantidad: Decimal, *, proveedor: str = "", observacion: str = "",
+                     sumar_al_stock: bool = True, usuario=None) -> CompraSuministro:
+    """
+    Anota una compra (pedido) de un suministro. Con `sumar_al_stock` registra además la entrada
+    al stock; sin él solo queda como historial (compras pasadas que ya están contadas en el stock).
+    """
+    if cantidad is None or cantidad <= 0:
+        raise ValidationError("La cantidad comprada debe ser mayor que cero.")
+    if fecha_compra > timezone.localdate():
+        raise ValidationError("La fecha de compra no puede ser futura.")
+    proveedor, observacion = (proveedor or "").strip()[:120], (observacion or "").strip()[:255]
+    movimiento = None
+    if sumar_al_stock:
+        motivo = f"Compra del {fecha_compra:%d/%m/%Y}" + (f" · {proveedor}" if proveedor else "")
+        movimiento = registrar_movimiento(material, Tipo.ENTRADA, cantidad, motivo, usuario)
+    return CompraSuministro.objects.create(
+        material=material, fecha_compra=fecha_compra, cantidad=cantidad, proveedor=proveedor,
+        observacion=observacion, movimiento=movimiento, registrado_por=usuario,
+    )
+
+
+@transaction.atomic
+def eliminar_compra(compra: CompraSuministro):
+    """Solo se borran las compras anotadas como historial: las que sumaron al stock tienen su entrada en el libro."""
+    if compra.movimiento_id:
+        raise ValidationError("Esta compra sumó al stock y su entrada no se puede borrar. "
+                              "Corrija la fecha o los datos, o registre un ajuste si la cantidad estaba mal.")
+    compra.delete()
 
 
 @transaction.atomic

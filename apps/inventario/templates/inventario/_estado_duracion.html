@@ -1,0 +1,4 @@
+{% if d.nivel == "vencido" %}<span class="badge bg-danger-subtle text-danger-emphasis">{{ d.estado }}</span>
+{% elif d.nivel == "pronto" %}<span class="badge bg-warning-subtle text-warning-emphasis">{{ d.estado }}</span>
+{% elif d.nivel == "ok" %}<span class="badge bg-success-subtle text-success-emphasis">{{ d.estado }}</span>
+{% else %}<span class="badge bg-secondary-subtle text-secondary-emphasis">{{ d.estado }}</span>{% endif %}

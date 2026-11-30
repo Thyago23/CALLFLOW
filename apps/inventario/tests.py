@@ -412,3 +412,140 @@ class ListaUtilesTests(BaseInventario):
         self.client.force_login(self.vendedor)
         for url in [reverse("inventario:lista_descargar", args=["xlsx"]), reverse("inventario:lista_cargar")]:
             self.assertEqual(self.client.get(url).status_code, 403, url)
+
+
+class ComprasDuracionTests(BaseInventario):
+    """Duración de suministros: cada compra dura hasta el siguiente pedido del mismo material."""
+
+    def setUp(self):
+        from datetime import date
+
+        self.hoy = date(2026, 11, 30)
+        self.resma = self.material(inicial=None)
+
+    def comprar(self, fecha, cantidad="10", sumar=False, **kw):
+        from datetime import date
+
+        return servicios.registrar_compra(self.resma, date.fromisoformat(fecha), D(cantidad), sumar_al_stock=sumar,
+                                          usuario=self.admin, **kw)
+
+    def test_compra_suma_al_stock_con_su_entrada(self):
+        from django.utils import timezone
+
+        compra = servicios.registrar_compra(self.resma, timezone.localdate(), D("12"), proveedor="Papelería Popular",
+                                            usuario=self.admin)
+        self.resma.refresh_from_db()
+        self.assertEqual(self.resma.stock_actual, 12)
+        self.assertEqual(compra.movimiento.tipo, Tipo.ENTRADA)
+        self.assertIn("Papelería Popular", compra.movimiento.motivo)
+
+    def test_compra_solo_historial_no_toca_el_stock(self):
+        compra = self.comprar("2026-09-01")
+        self.resma.refresh_from_db()
+        self.assertEqual(self.resma.stock_actual, 0)
+        self.assertIsNone(compra.movimiento)
+
+    def test_fecha_futura_y_cantidad_invalida(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        with self.assertRaises(ValidationError):
+            servicios.registrar_compra(self.resma, timezone.localdate() + timedelta(days=1), D("1"))
+        with self.assertRaises(ValidationError):
+            self.comprar("2026-09-01", cantidad="0")
+
+    def test_duraciones_promedio_y_proximo_pedido(self):
+        from datetime import date
+
+        from .duracion import Estado, duracion_de
+
+        self.comprar("2026-08-01", "10")
+        self.comprar("2026-09-01", "20")  # la primera duró 31 días
+        self.comprar("2026-09-30", "10")  # la segunda duró 29 días
+        self.comprar("2026-11-01", "12")  # la tercera duró 32 días; la cuarta sigue en curso
+        d = duracion_de(self.resma, hoy=self.hoy)
+        self.assertEqual([c.dias for c in d.ciclos], [31, 29, 32, 29])
+        self.assertEqual([c.en_curso for c in d.ciclos], [False, False, False, True])
+        self.assertEqual(d.ciclos[1].siguiente_pedido, date(2026, 9, 30))
+        self.assertEqual(d.ciclos[1].consumo_diario, D("0.69"))  # 20 resmas en 29 días
+        self.assertEqual((d.promedio, d.mas_corta, d.mas_larga), (31, 29, 32))
+        self.assertEqual(d.proximo_pedido, date(2026, 12, 2))
+        self.assertEqual(d.cuando_pedir, "en 2 días")
+        self.assertEqual(d.estado, Estado.PRONTO)  # lleva 29 de 31 días
+
+    def test_estados(self):
+        from datetime import date
+
+        from .duracion import Estado, duracion_de
+
+        self.comprar("2026-11-20")
+        self.assertEqual(duracion_de(self.resma, hoy=self.hoy).estado, Estado.SIN_HISTORIAL)
+        self.comprar("2026-11-25")  # duró 5 días; la nueva lleva 5 al 30/11
+        self.assertEqual(duracion_de(self.resma, hoy=self.hoy).estado, Estado.PRONTO)
+        self.assertEqual(duracion_de(self.resma, hoy=date(2026, 11, 26)).estado, Estado.EN_CURSO)
+        self.assertEqual(duracion_de(self.resma, hoy=date(2026, 12, 5)).estado, Estado.VENCIDO)
+        self.assertEqual(duracion_de(self.resma, hoy=date(2026, 12, 5)).cuando_pedir, "hace 5 días")
+
+    def test_pantalla_registrar_y_ver(self):
+        from django.utils import timezone
+
+        self.client.force_login(self.admin)
+        formulario = self.client.get(reverse("inventario:compra_crear") + f"?material={self.resma.pk}")
+        self.assertEqual(formulario.context["form"]["material"].value(), self.resma.pk)
+        self.assertContains(formulario, "Sumar la cantidad al stock")
+        respuesta = self.client.post(reverse("inventario:compra_crear"), {
+            "material": self.resma.pk, "fecha_compra": timezone.localdate().isoformat(), "cantidad": "8",
+            "proveedor": "Distribuidora Norte", "sumar_al_stock": "on"})
+        self.assertRedirects(respuesta, reverse("inventario:material_detalle", args=[self.resma.pk]))
+        self.resma.refresh_from_db()
+        self.assertEqual(self.resma.stock_actual, 8)
+        self.assertContains(self.client.get(reverse("inventario:compras")), "Resma A4")
+        self.assertContains(self.client.get(reverse("inventario:material_detalle", args=[self.resma.pk])), "Distribuidora Norte")
+
+    def test_editar_y_borrar(self):
+        historial = self.comprar("2026-09-01")
+        self.client.force_login(self.admin)
+        self.client.post(reverse("inventario:compra_editar", args=[historial.pk]),
+                         {"fecha_compra": "2026-09-03", "cantidad": "15", "proveedor": "", "observacion": ""})
+        historial.refresh_from_db()
+        self.assertEqual((str(historial.fecha_compra), historial.cantidad), ("2026-09-03", 15))
+        self.client.post(reverse("inventario:compra_eliminar", args=[historial.pk]))
+        self.assertFalse(self.resma.compras.exists())
+
+        con_stock = self.comprar("2026-10-01", sumar=True)
+        respuesta = self.client.get(reverse("inventario:compra_editar", args=[con_stock.pk]))
+        self.assertNotIn("cantidad", respuesta.context["form"].fields)  # su entrada ya está en el libro
+        self.client.post(reverse("inventario:compra_eliminar", args=[con_stock.pk]))
+        self.assertTrue(self.resma.compras.filter(pk=con_stock.pk).exists())
+
+    def test_descargas_excel_y_pdf(self):
+        import io
+
+        from openpyxl import load_workbook
+
+        self.comprar("2026-10-01")
+        self.comprar("2026-11-01")
+        self.client.force_login(self.admin)
+        excel = self.client.get(reverse("inventario:compras_descargar", args=["xlsx"]))
+        self.assertEqual(excel.status_code, 200)
+        libro = load_workbook(io.BytesIO(excel.content))
+        self.assertEqual(libro.sheetnames, ["Resumen", "Compras"])
+        self.assertEqual(libro["Resumen"]["B5"].value, "Resma A4")
+        self.assertEqual(libro["Compras"]["H6"].value, 31)  # la compra de octubre duró 31 días
+        pdf = self.client.get(reverse("inventario:compras_descargar", args=["pdf"]))
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertTrue(pdf.content.startswith(b"%PDF"))
+        self.assertEqual(self.client.get(reverse("inventario:compras_descargar", args=["doc"])).status_code, 404)
+
+    def test_centro_de_reportes(self):
+        self.comprar("2026-10-01")
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(reverse("reportes:reporte", args=["inventario_duracion"])), "Resma A4")
+        pdf = self.client.get(reverse("reportes:reporte_pdf", args=["inventario_duracion"]))
+        self.assertTrue(pdf.content.startswith(b"%PDF"))
+
+    def test_solo_administracion(self):
+        self.client.force_login(self.vendedor)
+        for nombre, args in [("compras", []), ("compra_crear", []), ("compras_descargar", ["xlsx"])]:
+            self.assertEqual(self.client.get(reverse(f"inventario:{nombre}", args=args)).status_code, 403)
