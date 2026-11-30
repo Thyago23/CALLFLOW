@@ -168,3 +168,165 @@ class PermisosTests(BaseInventario):
             self.assertEqual(self.client.get(url).status_code, 403, url)
         self.assertEqual(self.client.post(reverse("inventario:movimiento_crear"),
                                           {"material": resma.pk, "tipo": "SALIDA", "cantidad": "1"}).status_code, 403)
+
+
+class ListaUtilesTests(BaseInventario):
+    """Lista y control de útiles: el mismo formato de la «Lista de pedidos» de la oficina, en Excel y PDF."""
+
+    def setUp(self):
+        self.resma = self.material("Papel bond A4", minimo=5, inicial=D("20"))
+        self.cloro = servicios.crear_material(Material(nombre="Cloro", categoria=CategoriaMaterial.objects.get(nombre="Limpieza"),
+                                                       unidad_medida="GALON", stock_minimo=1), D("3"), self.admin)
+
+    def archivo(self, contenido, nombre):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        return SimpleUploadedFile(nombre, contenido)
+
+    def excel_llenado(self, filas_extra=(), cambios=None):
+        """Descarga la lista, cambia celdas como lo haría la persona y devuelve el .xlsx."""
+        import io
+        from datetime import date
+
+        from openpyxl import load_workbook
+
+        from . import lista_utiles
+        contenido = lista_utiles.generar_excel(Material.objects.order_by("categoria__nombre", "nombre"),
+                                               fecha=date(2026, 10, 6), responsable="Diego Mendoza")
+        libro = load_workbook(io.BytesIO(contenido))
+        hoja = libro[lista_utiles.HOJA_LISTA]
+        for celda, valor in (cambios or {}).items():
+            hoja[celda] = valor
+        fila = 6 + Material.objects.count()
+        for extra in filas_extra:
+            for col, valor in zip("BCDEF", extra):
+                hoja[f"{col}{fila}"] = valor
+            fila += 1
+        salida = io.BytesIO()
+        libro.save(salida)
+        return self.archivo(salida.getvalue(), "Lista de pedidos.xlsx")
+
+    def test_excel_descargado_tiene_el_formato_de_la_oficina(self):
+        import io
+
+        from openpyxl import load_workbook
+
+        from . import lista_utiles
+        self.client.force_login(self.admin)
+        respuesta = self.client.get(reverse("inventario:lista_descargar", args=["xlsx"]))
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertIn("attachment", respuesta["Content-Disposition"])
+        libro = load_workbook(io.BytesIO(respuesta.content))
+        self.assertEqual(libro.sheetnames[:2], ["Lista de Útiles", "Resumen"])
+        hoja = libro["Lista de Útiles"]
+        self.assertEqual(hoja["A1"].value, lista_utiles.TITULO)
+        self.assertEqual([c.value for c in hoja[5]], lista_utiles.ENCABEZADOS)
+        filas = {hoja[f"C{r}"].value: (hoja[f"B{r}"].value, hoja[f"D{r}"].value, hoja[f"E{r}"].value, hoja[f"F{r}"].value)
+                 for r in (6, 7)}
+        self.assertEqual(filas, {"Cloro": ("Limpieza", "Galón", 3, 1), "Papel bond A4": ("Papelería", "Resma", 20, 5)})
+        self.assertEqual(hoja["H6"].value, '=IF(C6="","",IF(E6=0,"AGOTADO",IF(E6<=F6,"REABASTECER","OK")))')
+
+    def test_pdf_descargado_se_puede_volver_a_cargar(self):
+        from . import lista_utiles
+        self.client.force_login(self.admin)
+        respuesta = self.client.get(reverse("inventario:lista_descargar", args=["pdf"]))
+        self.assertEqual(respuesta["Content-Type"], "application/pdf")
+        lista = lista_utiles.leer_archivo(self.archivo(respuesta.content, "lista.pdf"))
+        self.assertEqual([(f.categoria, f.nombre, f.unidad, f.stock_actual, f.stock_minimo) for f in lista.filas],
+                         [("Limpieza", "Cloro", "GALON", 3, 1), ("Papelería", "Papel bond A4", "RESMA", 20, 5)])
+        self.assertEqual(lista.responsable, "gabo.admin")
+
+    def test_lee_el_pdf_impreso_desde_excel(self):
+        """Excel pega el N° a la categoría, corta «Fecha de control:» y parte los nombres largos en dos líneas."""
+        from unittest import mock
+
+        from . import lista_utiles
+        texto = ("          LISTA Y CONTROL DE ÚTILES – OFICINA, CAFETERÍA Y LIMPIEZA\n\n"
+                 "Fecha de         06/10/2026                Responsable:      Diego Mendoza          Multivisas / T&T\n\n"
+                 "N°       Categoría           Útil / Producto                     Unidad            Stock actual        Stock mínimo\n"
+                 "       1Oficina              Papel bond A4                       Resma                              0                 5\n"
+                 "      25Limpieza             Fundas de basura grande y           Rollo                              2                 6\n"
+                 "                             pequeña\n")
+        pagina = mock.Mock(extract_text=mock.Mock(return_value=texto))
+        with mock.patch("pypdf.PdfReader") as lector:
+            lector.return_value = mock.Mock(is_encrypted=False, pages=[pagina])
+            lista = lista_utiles.leer_archivo(self.archivo(b"%PDF", "lista.pdf"))
+        self.assertEqual((lista.fecha.isoformat(), lista.responsable), ("2026-10-06", "Diego Mendoza"))
+        self.assertEqual([(f.categoria, f.nombre, f.unidad, f.stock_actual) for f in lista.filas],
+                         [("Oficina", "Papel bond A4", "RESMA", 0), ("Limpieza", "Fundas de basura grande y pequeña", "ROLLO", 2)])
+
+    def test_cargar_excel_ajusta_stock_y_registra_productos_nuevos(self):
+        from . import lista_utiles
+        # fila 6 = Cloro, fila 7 = Papel bond A4
+        archivo = self.excel_llenado(cambios={"E6": 1, "F6": 2, "E7": 25},
+                                     filas_extra=[("Oficina", "Resaltadores", "Unidad", 12, 4), ("Oficina", "Clips", "Caja", None, None)])
+        lista = lista_utiles.leer_archivo(archivo)
+        self.assertEqual((lista.fecha.isoformat(), lista.responsable), ("2026-10-06", "Diego Mendoza"))
+        plan = {p["nombre"]: p for p in servicios.planificar_lista(lista)}
+        self.assertEqual({n: p["accion"] for n, p in plan.items()},
+                         {"Cloro": "actualizar", "Papel bond A4": "actualizar", "Resaltadores": "nuevo", "Clips": "nuevo"})
+        self.assertIn("Stock 3 → 1 (-2)", plan["Cloro"]["cambios"])
+
+        totales = servicios.aplicar_lista(lista, self.admin)
+        self.assertEqual((totales["nuevos"], totales["actualizados"], totales["ajustes"]), (2, 2, 2))
+        self.cloro.refresh_from_db()
+        self.resma.refresh_from_db()
+        self.assertEqual((self.cloro.stock_actual, self.cloro.stock_minimo, self.resma.stock_actual), (1, 2, 25))
+        ajuste = self.cloro.movimientos.order_by("-pk").first()
+        self.assertEqual((ajuste.tipo, ajuste.cantidad), (Tipo.AJUSTE_NEGATIVO, 2))
+        self.assertEqual(ajuste.motivo, "Conteo físico · lista de útiles del 06/10/2026 (Diego Mendoza)")
+        resaltadores = Material.objects.get(nombre="Resaltadores")
+        self.assertEqual((resaltadores.categoria.nombre, resaltadores.unidad_medida, resaltadores.stock_actual,
+                          resaltadores.stock_minimo), ("Oficina", "UNIDAD", 12, 4))
+        self.assertEqual(Material.objects.get(nombre="Clips").stock_actual, 0)
+
+    def test_filas_con_error_no_se_cargan(self):
+        from . import lista_utiles
+        self.cloro.activo = False
+        self.cloro.save()
+        archivo = self.excel_llenado(filas_extra=[
+            ("Oficina", "Grapas", "Docena", 1, 1), ("Oficina", "Tijeras", "Unidad", -1, 0),
+            ("", "Regla", "Unidad", 1, 1), ("Oficina", "papel  bond a4", "Resma", 1, 1)])
+        plan = {p["fila"]: p for p in servicios.planificar_lista(lista_utiles.leer_archivo(archivo))}
+        self.assertEqual(plan[6]["accion"], "omitido")          # Cloro inactivo
+        self.assertEqual(plan[7]["accion"], "sin_cambios")      # Papel bond A4
+        self.assertIn("Unidad «Docena» no reconocida", plan[8]["errores"][0])
+        self.assertIn("no puede ser negativo", plan[9]["errores"][0])
+        self.assertIn("Falta la categoría", plan[10]["errores"][0])
+        self.assertIn("repetido (también en la fila 7)", plan[11]["errores"][0])
+        totales = servicios.aplicar_lista(lista_utiles.leer_archivo(self.excel_llenado()), self.admin)
+        self.assertEqual(totales["ajustes"], 0)
+
+    def test_archivo_que_no_es_la_lista(self):
+        from openpyxl import Workbook
+
+        from . import lista_utiles
+        import io
+        libro, salida = Workbook(), io.BytesIO()
+        libro.active.append(["Nombre", "Cédula"])
+        libro.save(salida)
+        with self.assertRaisesMessage(ValidationError, "No se encontró la tabla de útiles"):
+            lista_utiles.leer_archivo(self.archivo(salida.getvalue(), "otra.xlsx"))
+        with self.assertRaisesMessage(ValidationError, "Excel (.xlsx) o en PDF"):
+            lista_utiles.leer_archivo(self.archivo(b"x", "lista.csv"))
+
+    def test_pantalla_revisar_y_confirmar(self):
+        self.client.force_login(self.admin)
+        url = reverse("inventario:lista_cargar")
+        self.assertContains(self.client.get(url), "Descargar Excel")
+        respuesta = self.client.post(url, {"archivo": self.excel_llenado(cambios={"E7": 18})})
+        self.assertContains(respuesta, "Aplicar 1 cambio")
+        self.resma.refresh_from_db()
+        self.assertEqual(self.resma.stock_actual, 20)  # la vista previa no cambia nada
+        respuesta = self.client.post(url, {"confirmar": "1"}, follow=True)
+        self.assertRedirects(respuesta, reverse("inventario:materiales"))
+        self.assertContains(respuesta, "1 ajuste de stock")
+        self.resma.refresh_from_db()
+        self.assertEqual(self.resma.stock_actual, 18)
+        # la lista ya se aplicó: confirmar otra vez no repite los ajustes
+        self.client.post(url, {"confirmar": "1"})
+        self.assertEqual(self.resma.movimientos.count(), 2)
+
+    def test_vendedor_no_descarga_ni_carga(self):
+        self.client.force_login(self.vendedor)
+        for url in [reverse("inventario:lista_descargar", args=["xlsx"]), reverse("inventario:lista_cargar")]:
+            self.assertEqual(self.client.get(url).status_code, 403, url)

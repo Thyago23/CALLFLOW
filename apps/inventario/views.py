@@ -3,12 +3,14 @@ from django.contrib.auth.decorators import login_required, permission_required
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
-from . import servicios
-from .forms import MaterialForm, MovimientoForm
+from . import lista_utiles, servicios
+from .forms import CargarListaForm, MaterialForm, MovimientoForm
 from .models import CategoriaMaterial, Material, MovimientoInventario
 
 
@@ -151,3 +153,79 @@ def movimiento_crear(request):
                 messages.success(request, texto)
             return redirect("inventario:material_detalle", pk=m.pk)
     return render(request, "inventario/movimiento_form.html", {"form": form})
+
+
+# --------------------------------------------------------------------------- lista de útiles (Excel / PDF)
+CLAVE_LISTA = "inventario_lista_cargada"
+TIPOS_ARCHIVO = {
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "pdf": "application/pdf",
+}
+
+
+@login_required
+@permission_required("inventario.view_material", raise_exception=True)
+def lista_descargar(request, formato):
+    """El inventario actual en el formato «Lista y control de útiles», para revisarlo, imprimirlo o llenarlo."""
+    if formato not in TIPOS_ARCHIVO:
+        raise Http404
+    materiales = (Material.objects.filter(activo=True).select_related("categoria")
+                  .order_by("categoria__nombre", "nombre"))
+    hoy = timezone.localdate()
+    responsable = request.user.get_full_name() or request.user.get_username()
+    generar = lista_utiles.generar_excel if formato == "xlsx" else lista_utiles.generar_pdf
+    respuesta = HttpResponse(generar(materiales, fecha=hoy, responsable=responsable), content_type=TIPOS_ARCHIVO[formato])
+    respuesta["Content-Disposition"] = f'attachment; filename="{lista_utiles.nombre_archivo(hoy, formato)}"'
+    return respuesta
+
+
+def _vista_previa(request, lista, form=None, error=None):
+    plan = servicios.planificar_lista(lista)
+    conteo = {accion: sum(1 for p in plan if p["accion"] == accion)
+              for accion in ("nuevo", "actualizar", "sin_cambios", "omitido", "error")}
+    return render(request, "inventario/lista_cargar.html", {
+        "form": form or CargarListaForm(), "lista": lista, "plan": plan, "conteo": conteo,
+        "aplicables": conteo["nuevo"] + conteo["actualizar"], "error": error,
+        "motivo": servicios.motivo_lista(lista),
+    })
+
+
+@login_required
+@permission_required(["inventario.add_material", "inventario.change_material", "inventario.add_movimientoinventario"],
+                     raise_exception=True)
+def lista_cargar(request):
+    """Sube la lista llenada (Excel o PDF), muestra lo que cambiaría y lo aplica al confirmar."""
+    if request.method == "POST" and "cancelar" in request.POST:
+        request.session.pop(CLAVE_LISTA, None)
+        messages.info(request, "Se descartó la lista cargada.")
+        return redirect("inventario:lista_cargar")
+
+    if request.method == "POST" and "confirmar" in request.POST:
+        datos = request.session.get(CLAVE_LISTA)
+        if not datos:
+            messages.warning(request, "La lista ya se aplicó o expiró. Súbala de nuevo.")
+            return redirect("inventario:lista_cargar")
+        lista = lista_utiles.Lista.de_dict(datos)
+        try:
+            totales = servicios.aplicar_lista(lista, request.user)
+        except ValidationError as error:
+            return _vista_previa(request, lista, error="; ".join(error.messages))
+        request.session.pop(CLAVE_LISTA, None)
+        partes = [f"{totales['nuevos']} material{'es' if totales['nuevos'] != 1 else ''} nuevo{'s' if totales['nuevos'] != 1 else ''}",
+                  f"{totales['actualizados']} actualizado{'s' if totales['actualizados'] != 1 else ''}",
+                  f"{totales['ajustes']} ajuste{'s' if totales['ajustes'] != 1 else ''} de stock"]
+        messages.success(request, f"Lista «{lista.archivo}» cargada: " + ", ".join(partes) + ".")
+        if totales["errores"] or totales["omitidos"]:
+            messages.warning(request, f"No se cargaron {totales['errores'] + totales['omitidos']} fila(s) con errores o de materiales inactivos.")
+        return redirect("inventario:materiales")
+
+    form = CargarListaForm(request.POST or None, request.FILES or None)
+    if request.method == "POST" and form.is_valid():
+        try:
+            lista = lista_utiles.leer_archivo(form.cleaned_data["archivo"])
+        except ValidationError as error:
+            form.add_error("archivo", error)
+        else:
+            request.session[CLAVE_LISTA] = lista.a_dict()
+            return _vista_previa(request, lista, form=CargarListaForm())
+    return render(request, "inventario/lista_cargar.html", {"form": form})
