@@ -10,6 +10,18 @@
     {% if perms.inventario.add_movimientoinventario %}
     <a href="{% url 'inventario:movimiento_crear' %}" class="btn btn-primary">Registrar movimiento</a>
     {% endif %}
+    {% if perms.inventario.add_material and perms.inventario.change_material and perms.inventario.add_movimientoinventario %}
+    <a href="{% url 'inventario:lista_cargar' %}" class="btn btn-outline-primary"><i class="bi bi-upload me-1" aria-hidden="true"></i>Cargar lista</a>
+    {% endif %}
+    <div class="dropdown">
+      <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+        <i class="bi bi-download me-1" aria-hidden="true"></i>Lista de útiles
+      </button>
+      <ul class="dropdown-menu dropdown-menu-end">
+        <li><a class="dropdown-item" href="{% url 'inventario:lista_descargar' 'xlsx' %}"><i class="bi bi-file-earmark-excel me-2 text-success" aria-hidden="true"></i>Excel (.xlsx)</a></li>
+        <li><a class="dropdown-item" href="{% url 'inventario:lista_descargar' 'pdf' %}"><i class="bi bi-file-earmark-pdf me-2 text-danger" aria-hidden="true"></i>PDF</a></li>
+      </ul>
+    </div>
   </div>
 </div>
 <ul class="nav nav-underline mb-4 subnav-modulo">

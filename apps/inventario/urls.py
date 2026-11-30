@@ -13,4 +13,6 @@ urlpatterns = [
     path("movimientos/", views.movimientos, name="movimientos"),
     path("movimientos/nuevo/", views.movimiento_crear, name="movimiento_crear"),
     path("materiales/<int:pk>/movimiento/", views.movimiento_rapido, name="movimiento_rapido"),
+    path("lista/descargar/<str:formato>/", views.lista_descargar, name="lista_descargar"),
+    path("lista/cargar/", views.lista_cargar, name="lista_cargar"),
 ]

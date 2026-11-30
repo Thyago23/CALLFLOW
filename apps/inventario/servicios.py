@@ -109,3 +109,123 @@ def cambiar_estado(material: Material) -> Material:
     material.activo = not material.activo
     material.save(update_fields=["activo", "actualizado_en"])
     return material
+
+
+# --------------------------------------------------------------------------- lista de útiles (Excel / PDF)
+def _buscar_material(nombre: str, por_nombre: dict) -> Material | None:
+    from .lista_utiles import normalizar
+    return por_nombre.get(normalizar(nombre))
+
+
+def planificar_lista(lista) -> list[dict]:
+    """
+    Qué haría la carga de la lista, fila por fila, sin tocar nada:
+    «nuevo» (se registra el material), «actualizar» (cambia stock, mínimo, unidad o categoría),
+    «sin_cambios», «omitido» (material inactivo) o «error» (la fila no se carga).
+    El stock del archivo es un conteo físico: la diferencia con el sistema se registra como ajuste.
+    """
+    from .lista_utiles import etiqueta_unidad, normalizar
+
+    por_nombre = {normalizar(m.nombre): m for m in Material.objects.select_related("categoria")}
+    plan = []
+    for fila in lista.filas:
+        paso = {"fila": fila.fila, "nombre": fila.nombre, "categoria": fila.categoria,
+                "unidad": etiqueta_unidad(fila.unidad) if fila.unidad else "", "cambios": [], "errores": list(fila.errores),
+                "stock_antes": None, "stock_despues": fila.stock_actual, "minimo": fila.stock_minimo}
+        material = _buscar_material(fila.nombre, por_nombre) if fila.nombre else None
+        if material is None and not paso["errores"]:
+            if not fila.categoria:
+                paso["errores"].append("Falta la categoría (es un producto nuevo).")
+            if not fila.unidad:
+                paso["errores"].append("Falta la unidad (es un producto nuevo).")
+        if paso["errores"]:
+            paso["accion"] = "error"
+        elif material is None:
+            paso["accion"] = "nuevo"
+            paso["stock_despues"] = fila.stock_actual or Decimal(0)
+            paso["minimo"] = fila.stock_minimo or Decimal(0)
+            paso["cambios"].append("Material nuevo")
+        else:
+            paso.update(material_pk=material.pk, codigo=material.codigo, nombre=material.nombre,
+                        stock_antes=material.stock_actual)
+            if fila.stock_actual is None:
+                paso["stock_despues"] = material.stock_actual
+            if fila.stock_minimo is None:
+                paso["minimo"] = material.stock_minimo
+            if not material.activo:
+                paso["accion"] = "omitido"
+                paso["cambios"].append("Material inactivo: reactívelo para actualizarlo")
+                plan.append(paso)
+                continue
+            if fila.stock_actual is not None and fila.stock_actual != material.stock_actual:
+                diferencia = fila.stock_actual - material.stock_actual
+                paso["cambios"].append(f"Stock {material.stock_actual.normalize():f} → {fila.stock_actual.normalize():f} "
+                                       f"({'+' if diferencia > 0 else ''}{diferencia.normalize():f})")
+            if fila.stock_minimo is not None and fila.stock_minimo != material.stock_minimo:
+                paso["cambios"].append(f"Mínimo {material.stock_minimo.normalize():f} → {fila.stock_minimo.normalize():f}")
+            if fila.unidad and fila.unidad != material.unidad_medida:
+                paso["cambios"].append(f"Unidad {material.get_unidad_medida_display()} → {etiqueta_unidad(fila.unidad)}")
+            if fila.categoria and normalizar(fila.categoria) != normalizar(material.categoria.nombre):
+                paso["cambios"].append(f"Categoría {material.categoria.nombre} → {fila.categoria}")
+            paso["accion"] = "actualizar" if paso["cambios"] else "sin_cambios"
+        plan.append(paso)
+    return plan
+
+
+def motivo_lista(lista) -> str:
+    motivo = "Conteo físico · lista de útiles"
+    if lista.fecha:
+        motivo += f" del {lista.fecha:%d/%m/%Y}"
+    if lista.responsable:
+        motivo += f" ({lista.responsable})"
+    return motivo[:255]
+
+
+@transaction.atomic
+def aplicar_lista(lista, usuario=None) -> dict:
+    """
+    Carga la lista: registra los materiales nuevos (con su stock como «Stock inicial»), actualiza mínimo,
+    unidad y categoría, y lleva el stock al valor del archivo con un ajuste por conteo físico.
+    Todo o nada: si una fila falla, no se aplica ninguna. Las filas con error se saltan.
+    """
+    from .lista_utiles import normalizar
+
+    motivo = motivo_lista(lista)
+    totales = {"nuevos": 0, "actualizados": 0, "ajustes": 0, "sin_cambios": 0, "omitidos": 0, "errores": 0}
+    for paso, fila in zip(planificar_lista(lista), lista.filas):
+        accion = paso["accion"]
+        if accion in ("error", "omitido", "sin_cambios"):
+            totales[{"error": "errores", "omitido": "omitidos", "sin_cambios": "sin_cambios"}[accion]] += 1
+            continue
+        try:
+            if accion == "nuevo":
+                material = Material(nombre=fila.nombre, categoria=categoria_por_nombre(fila.categoria),
+                                    unidad_medida=fila.unidad, stock_minimo=fila.stock_minimo or 0)
+                crear_material(material, fila.stock_actual, usuario)
+                totales["nuevos"] += 1
+                continue
+
+            material = Material.objects.select_related("categoria").get(pk=paso["material_pk"])
+            campos = []
+            if fila.stock_minimo is not None and fila.stock_minimo != material.stock_minimo:
+                material.stock_minimo = fila.stock_minimo
+                campos.append("stock_minimo")
+            if fila.unidad and fila.unidad != material.unidad_medida:
+                material.unidad_medida = fila.unidad
+                campos.append("unidad_medida")
+            if fila.categoria and normalizar(fila.categoria) != normalizar(material.categoria.nombre):
+                material.categoria = categoria_por_nombre(fila.categoria)
+                campos.append("categoria")
+            if campos:
+                material.save(update_fields=[*campos, "actualizado_en"])
+            if fila.stock_actual is not None:
+                actual = Material.objects.select_for_update().get(pk=material.pk).stock_actual
+                if fila.stock_actual != actual:
+                    tipo = Tipo.AJUSTE_POSITIVO if fila.stock_actual > actual else Tipo.AJUSTE_NEGATIVO
+                    registrar_movimiento(material, tipo, abs(fila.stock_actual - actual), motivo, usuario)
+                    totales["ajustes"] += 1
+            totales["actualizados"] += 1
+        except ValidationError as error:
+            mensaje = "; ".join(error.messages)
+            raise ValidationError(f"Fila {fila.fila} («{fila.nombre}»): {mensaje} No se cargó ninguna fila.") from error
+    return totales

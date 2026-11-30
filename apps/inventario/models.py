@@ -31,6 +31,11 @@ class Material(ModeloBase):
         RESMA = "RESMA", "Resma"
         LITRO = "LITRO", "Litro"
         KILO = "KILO", "Kilogramo"
+        # Unidades de la «Lista de útiles» que usa la oficina.
+        FUNDA = "FUNDA", "Funda"
+        GALON = "GALON", "Galón"
+        ROLLO = "ROLLO", "Rollo"
+        PAR = "PAR", "Par"
 
     codigo = models.CharField(max_length=30, unique=True)
     nombre = models.CharField(max_length=120, unique=True)

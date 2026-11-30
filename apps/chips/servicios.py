@@ -13,7 +13,7 @@ from .models import Chip, Reposicion
 FIRMAS_POR_DEFECTO = [
     ("Raul Tapia", "Dueño"),
     ("Diego Mendoza", "Gerente de Talento Humano y Marketing"),
-    ("Marlon Rosero de Mendoza", "Coordinador"),
+    ("Marlon Rosero", "Coordinador"),
 ]
 
 

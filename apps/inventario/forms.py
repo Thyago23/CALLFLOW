@@ -81,3 +81,22 @@ class MovimientoForm(MovimientoRapidoForm):
         self.fields["material"].queryset = Material.objects.filter(activo=True).select_related("categoria").order_by("nombre")
         self.fields["material"].label_from_instance = lambda m: f"{m.nombre} ({m.codigo})"
         self.fields["material"].widget.attrs["class"] = "form-select"
+
+
+class CargarListaForm(FormularioEstilizado, forms.Form):
+    """Lista de útiles llenada (Excel o PDF) para actualizar el inventario."""
+
+    archivo = forms.FileField(label="Archivo de la lista", widget=forms.ClearableFileInput(attrs={"accept": ".xlsx,.xlsm,.pdf"}),
+                              help_text="Excel (.xlsx) o PDF con el formato «Lista y control de útiles».")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _estilizar(self)
+
+    def clean_archivo(self):
+        archivo = self.cleaned_data["archivo"]
+        if not (archivo.name or "").lower().endswith((".xlsx", ".xlsm", ".pdf")):
+            raise forms.ValidationError("Suba la lista en Excel (.xlsx) o en PDF.")
+        if archivo.size > 10 * 1024 * 1024:
+            raise forms.ValidationError("El archivo supera los 10 MB.")
+        return archivo

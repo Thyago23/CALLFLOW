@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+{% block titulo %}Cargar lista de útiles · Inventario{% endblock %}
+{% block contenido %}
+<nav aria-label="Ruta" class="mb-2">
+  <ol class="breadcrumb small mb-0">
+    <li class="breadcrumb-item"><a href="{% url 'inventario:materiales' %}">Inventario</a></li>
+    <li class="breadcrumb-item active" aria-current="page">Cargar lista de útiles</li>
+  </ol>
+</nav>
+<header class="cabecera-formulario">
+  <h1 class="h3 mb-1">Cargar lista de útiles</h1>
+  <p class="text-body-secondary mb-0">Actualice el inventario con la «Lista y control de útiles» llenada, en Excel o en PDF.</p>
+</header>
+
+{% if plan %}
+{# ------------------------------------------------------------------ paso 2: vista previa #}
+<div class="contenedor-formulario">
+  {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+  <div class="card mb-3">
+    <div class="card-body">
+      <div class="d-flex flex-wrap gap-3 justify-content-between align-items-start">
+        <div>
+          <div class="fw-semibold"><i class="bi bi-file-earmark-{% if lista.archivo|lower|slice:'-4:' == '.pdf' %}pdf{% else %}excel{% endif %} me-1" aria-hidden="true"></i>{{ lista.archivo }}</div>
+          <div class="small text-body-secondary">
+            Fecha de control: {{ lista.fecha|date:"d/m/Y"|default:"—" }} · Responsable: {{ lista.responsable|default:"—" }}
+          </div>
+          <div class="small text-body-secondary">Los cambios de stock se registran como ajuste con el motivo «{{ motivo }}».</div>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+          {% if conteo.nuevo %}<span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle">{{ conteo.nuevo }} nuevo{{ conteo.nuevo|pluralize }}</span>{% endif %}
+          {% if conteo.actualizar %}<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">{{ conteo.actualizar }} con cambios</span>{% endif %}
+          {% if conteo.sin_cambios %}<span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">{{ conteo.sin_cambios }} sin cambios</span>{% endif %}
+          {% if conteo.omitido %}<span class="badge text-bg-secondary">{{ conteo.omitido }} inactivo{{ conteo.omitido|pluralize }}</span>{% endif %}
+          {% if conteo.error %}<span class="badge bg-danger-subtle text-danger-emphasis border border-danger-subtle">{{ conteo.error }} con error{{ conteo.error|pluralize:"es" }}</span>{% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {% if conteo.error %}
+  <div class="alert alert-warning small" role="status">
+    Las filas con error no se cargan. Corríjalas en el archivo y súbalo de nuevo, o confirme para cargar solo las demás.
+  </div>
+  {% endif %}
+
+  <div class="card mb-3">
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead>
+          <tr>
+            <th scope="col" class="text-end">Fila</th>
+            <th scope="col">Útil / Producto</th>
+            <th scope="col" class="d-none d-md-table-cell">Categoría</th>
+            <th scope="col" class="d-none d-sm-table-cell">Unidad</th>
+            <th scope="col" class="text-end">Stock</th>
+            <th scope="col" class="text-end d-none d-sm-table-cell">Mínimo</th>
+            <th scope="col">Resultado</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in plan %}
+          <tr class="{% if p.accion == 'error' %}table-danger{% elif p.accion == 'omitido' or p.accion == 'sin_cambios' %}text-body-secondary{% endif %}">
+            <td class="text-end small">{{ p.fila }}</td>
+            <td>
+              <span class="fw-semibold">{{ p.nombre|default:"—" }}</span>
+              {% if p.codigo %}<div class="small text-body-secondary">{{ p.codigo }}</div>{% endif %}
+            </td>
+            <td class="d-none d-md-table-cell">{{ p.categoria|default:"—" }}</td>
+            <td class="d-none d-sm-table-cell">{{ p.unidad|default:"—" }}</td>
+            <td class="text-end text-nowrap">
+              {% if p.stock_antes is not None and p.stock_antes != p.stock_despues %}<span class="small text-body-secondary text-decoration-line-through">{{ p.stock_antes|floatformat:"-2" }}</span> {% endif %}
+              {{ p.stock_despues|floatformat:"-2"|default:"—" }}
+            </td>
+            <td class="text-end d-none d-sm-table-cell">{{ p.minimo|floatformat:"-2"|default:"—" }}</td>
+            <td class="small">
+              {% if p.accion == "nuevo" %}<span class="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle">Nuevo</span>
+              {% elif p.accion == "actualizar" %}<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Cambia</span>
+              {% elif p.accion == "sin_cambios" %}<span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">Sin cambios</span>
+              {% elif p.accion == "omitido" %}<span class="badge text-bg-secondary">Inactivo</span>
+              {% else %}<span class="badge bg-danger-subtle text-danger-emphasis border border-danger-subtle">Error</span>{% endif %}
+              {% if p.accion == "actualizar" or p.accion == "omitido" %}<div>{{ p.cambios|join:" · " }}</div>{% endif %}
+              {% for e in p.errores %}<div class="text-danger-emphasis">{{ e }}</div>{% endfor %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <form method="post" class="d-flex flex-wrap gap-2 justify-content-end">
+    {% csrf_token %}
+    <button type="submit" name="cancelar" class="btn btn-outline-secondary">Descartar</button>
+    <button type="submit" name="confirmar" class="btn btn-primary" {% if not aplicables %}disabled{% endif %}>
+      <i class="bi bi-check2" aria-hidden="true"></i>
+      {% if aplicables %}Aplicar {{ aplicables }} cambio{{ aplicables|pluralize }}{% else %}No hay cambios que aplicar{% endif %}
+    </button>
+  </form>
+</div>
+
+{% else %}
+{# ------------------------------------------------------------------ paso 1: subir el archivo #}
+<div class="contenedor-formulario">
+  <form method="post" enctype="multipart/form-data" novalidate class="card formulario">
+    {% csrf_token %}
+    <section class="formulario-seccion">
+      <div class="formulario-seccion-info">
+        <span class="formulario-icono" aria-hidden="true"><i class="bi bi-download"></i></span>
+        <h2>1. Descargue la lista</h2>
+        <p>Trae todos los materiales activos con su stock actual, en el mismo formato de la «Lista de pedidos» de la oficina.</p>
+      </div>
+      <div class="d-flex flex-wrap gap-2 align-items-start">
+        <a class="btn btn-outline-success" href="{% url 'inventario:lista_descargar' 'xlsx' %}"><i class="bi bi-file-earmark-excel me-1" aria-hidden="true"></i>Descargar Excel</a>
+        <a class="btn btn-outline-danger" href="{% url 'inventario:lista_descargar' 'pdf' %}"><i class="bi bi-file-earmark-pdf me-1" aria-hidden="true"></i>Descargar PDF</a>
+        <p class="small text-body-secondary w-100 mb-3">
+          En el Excel actualice «Stock actual» y «Stock mínimo», y agregue productos nuevos en las filas libres.
+          «Cantidad a comprar» y «Estado» se calculan solos.
+        </p>
+      </div>
+    </section>
+
+    <section class="formulario-seccion">
+      <div class="formulario-seccion-info">
+        <span class="formulario-icono" aria-hidden="true"><i class="bi bi-upload"></i></span>
+        <h2>2. Suba la lista llenada</h2>
+        <p>Antes de guardar se muestra qué materiales se crean y qué stock cambia.</p>
+      </div>
+      <div>
+        {% include "_campo.html" with campo=form.archivo ayuda=form.archivo.help_text %}
+        <ul class="small text-body-secondary ps-3">
+          <li>Los productos se reconocen por su nombre; si no existe, se registra como material nuevo.</li>
+          <li>El «Stock actual» se toma como conteo físico: la diferencia se registra como ajuste.</li>
+          <li>Si deja vacío el stock o el mínimo de un producto, no se cambia.</li>
+          <li>El PDF debe tener texto (exportado desde Excel o desde CALLFLOW), no una foto escaneada.</li>
+        </ul>
+      </div>
+    </section>
+
+    <div class="formulario-acciones">
+      <a href="{% url 'inventario:materiales' %}" class="btn btn-outline-secondary ms-auto">Cancelar</a>
+      <button type="submit" class="btn btn-primary"><i class="bi bi-eye" aria-hidden="true"></i> Revisar lista</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+{% endblock %}
