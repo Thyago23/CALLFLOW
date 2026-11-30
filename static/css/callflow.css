@@ -1174,6 +1174,14 @@ details.anular-caja > summary::-webkit-details-marker { display: none; }
 .dock-boton { position: relative; display: grid; place-items: center; width: 52px; height: 52px; border: 0; border-radius: 50%;
   background: var(--chat-azul); color: #fff; font-size: 1.45rem; box-shadow: 0 6px 18px rgba(10, 124, 255, .4); transition: transform .15s; }
 .dock-boton:hover { transform: scale(1.06); }
+/* Arrastrable: menos presente mientras no se usa (salvo que haya mensajes sin leer). */
+.dock-boton { touch-action: none; cursor: grab; opacity: .6; transition: transform .15s, opacity .15s; }
+.dock-boton:hover, .dock-boton:focus-visible, .dock-boton[aria-expanded="true"], .dock-boton:has(.badge:not(.d-none)) { opacity: 1; }
+.dock-chats.arrastrando .dock-boton { cursor: grabbing; opacity: 1; transform: scale(1.06); transition: none; }
+.dock-chats.dock-izquierda { flex-direction: row-reverse; }
+.dock-chats.dock-izquierda .dock-panel { right: auto; left: 0; }
+.dock-chats.dock-arriba { align-items: flex-start; }
+.dock-chats.dock-arriba .dock-panel { bottom: auto; top: 64px; }
 .dock-boton .badge { position: absolute; top: -3px; right: -3px; font-size: .68rem; border: 2px solid var(--bs-body-bg); }
 .dock-panel { position: absolute; right: 0; bottom: 64px; width: 340px; height: min(560px, calc(100vh - 7rem)); border-radius: .9rem;
   background: var(--bs-body-bg); box-shadow: 0 12px 40px rgba(0, 0, 0, .25); overflow: hidden; }
@@ -1189,7 +1197,8 @@ details.anular-caja > summary::-webkit-details-marker { display: none; }
 .ventana-chat.minimizada [data-accion="minimizar"], .ventana-chat.minimizada .bi-arrows-angle-expand { display: none; }
 @media (max-width: 767.98px) {
   .dock-chats { right: .6rem; bottom: .6rem; }
-  .dock-panel { width: calc(100vw - 1.2rem); height: calc(100vh - 6rem); }
+  .dock-panel, .dock-chats.dock-izquierda .dock-panel, .dock-chats.dock-arriba .dock-panel {
+    position: fixed; left: .6rem; right: .6rem; top: auto; bottom: 4.6rem; width: auto; height: calc(100vh - 6rem); }
   .ventana-chat.flotante:not(.minimizada) { position: fixed; inset: auto .6rem 4.6rem .6rem; width: auto; height: calc(100vh - 8rem); }
 }
 @media print { .dock-chats { display: none !important; } }

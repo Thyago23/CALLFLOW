@@ -406,7 +406,58 @@
     return v && v.classList.contains("minimizada") ? "0" : "1";
   };
 
-  boton.addEventListener("click", function () { togglePanel(); });
+  // ------------------------------------------------------------------ botón arrastrable
+  // Se arrastra a cualquier parte de la pantalla; la posición se guarda en este navegador.
+  // Se ancla a la esquina más cercana para que el panel y las ventanas se abran hacia donde hay espacio.
+  var CLAVE_POS = "callflow.dock.posicion", MARGEN = 8, UMBRAL = 5;
+  var arrastre = null, recienArrastrado = false;
+  function leerPos() { try { return JSON.parse(localStorage.getItem(CLAVE_POS)); } catch (e) { return null; } }
+  function aplicarPos(pos) {
+    if (!pos) return;
+    var w = boton.offsetWidth || 52, h = boton.offsetHeight || 52;
+    var x = Math.min(Math.max(pos.x * window.innerWidth, MARGEN), window.innerWidth - w - MARGEN);
+    var y = Math.min(Math.max(pos.y * window.innerHeight, MARGEN), window.innerHeight - h - MARGEN);
+    var izquierda = x + w / 2 < window.innerWidth / 2, arriba = y + h / 2 < window.innerHeight / 2;
+    dock.style.left = izquierda ? x + "px" : "auto";
+    dock.style.right = izquierda ? "auto" : (window.innerWidth - x - w) + "px";
+    dock.style.top = arriba ? y + "px" : "auto";
+    dock.style.bottom = arriba ? "auto" : (window.innerHeight - y - h) + "px";
+    dock.classList.toggle("dock-izquierda", izquierda);
+    dock.classList.toggle("dock-arriba", arriba);
+  }
+  boton.addEventListener("pointerdown", function (e) {
+    if (e.button !== 0) return;
+    var r = boton.getBoundingClientRect();
+    arrastre = {id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top, x0: e.clientX, y0: e.clientY, movido: false};
+  });
+  boton.addEventListener("pointermove", function (e) {
+    if (!arrastre || e.pointerId !== arrastre.id) return;
+    if (!arrastre.movido) {
+      if (Math.abs(e.clientX - arrastre.x0) < UMBRAL && Math.abs(e.clientY - arrastre.y0) < UMBRAL) return;
+      arrastre.movido = true;
+      boton.setPointerCapture(e.pointerId);
+      dock.classList.add("arrastrando");
+      togglePanel(false);
+    }
+    aplicarPos({x: (e.clientX - arrastre.dx) / window.innerWidth, y: (e.clientY - arrastre.dy) / window.innerHeight});
+  });
+  function soltar(e) {
+    if (!arrastre || e.pointerId !== arrastre.id) return;
+    if (arrastre.movido) {
+      var r = boton.getBoundingClientRect();
+      try { localStorage.setItem(CLAVE_POS, JSON.stringify({x: r.left / window.innerWidth, y: r.top / window.innerHeight})); } catch (err) {}
+      dock.classList.remove("arrastrando");
+      recienArrastrado = true;
+      setTimeout(function () { recienArrastrado = false; }, 0);
+    }
+    arrastre = null;
+  }
+  boton.addEventListener("pointerup", soltar);
+  boton.addEventListener("pointercancel", soltar);
+  window.addEventListener("resize", function () { aplicarPos(leerPos()); });
+  aplicarPos(leerPos());
+
+  boton.addEventListener("click", function () { if (!recienArrastrado) togglePanel(); });
   document.querySelectorAll("[data-abrir-dock]").forEach(function (a) {
     a.addEventListener("click", function (e) { e.preventDefault(); togglePanel(true); });
   });
