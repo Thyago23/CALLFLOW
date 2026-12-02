@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% load humanize_cf %}
+{% block titulo %}Libro diario · {{ request.empresa }}{% endblock %}
+{% block contenido %}
+{% include "contabilidad/_subnav.html" %}
+{% include "contabilidad/_pestanas_diario.html" with vista_libro=True %}
+
+<div class="libro-multivisas">
+  <form class="row g-2 mb-3 align-items-end" method="get">
+    <div class="col-6 col-md-2"><label class="form-label small mb-1" for="desde">Desde</label><input id="desde" type="date" name="desde" value="{{ desde|date:'Y-m-d' }}" class="form-control"></div>
+    <div class="col-6 col-md-2"><label class="form-label small mb-1" for="hasta">Hasta</label><input id="hasta" type="date" name="hasta" value="{{ hasta|date:'Y-m-d' }}" class="form-control"></div>
+    <div class="col-auto"><button class="btn btn-libro" type="submit">Ver período</button></div>
+    <div class="col-auto ms-md-auto"><a class="btn btn-outline-libro" href="?{% if fechas %}{{ fechas }}&amp;{% else %}desde=&amp;hasta=&amp;{% endif %}formato=excel"><i class="bi bi-file-earmark-excel me-1" aria-hidden="true"></i>Descargar Excel</a></div>
+  </form>
+
+  {% if borradores %}<div class="alert alert-warning py-2 small"><i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>Hay {{ borradores }} asiento{{ borradores|pluralize }} en borrador que todavía no entra{{ borradores|pluralize:"n" }} al libro. <a href="{% url 'contabilidad:diario' %}?estado=BORRADOR">Ver borradores</a></div>{% endif %}
+
+  <div class="card libro-hoja">
+    <div class="libro-cabecera">
+      <div class="libro-empresa">{{ request.empresa.nombre|upper }}</div>
+      <div class="libro-nombre">LIBRO DIARIO</div>
+      <div class="libro-periodo">Período: {{ periodo }}</div>
+    </div>
+    <div class="table-responsive"><table class="table table-sm align-middle mb-0 libro-tabla">
+      <thead><tr>
+        <th scope="col">Fecha</th><th scope="col">N.º asiento</th><th scope="col">Nombre de la cuenta</th>
+        <th scope="col">Detalle / concepto de la operación</th><th scope="col">N.º de comprobante</th>
+        <th scope="col" class="text-end">Debe ($)</th><th scope="col" class="text-end">Haber ($)</th><th scope="col">Observaciones</th>
+      </tr></thead>
+      {% for asiento, lineas in libro.asientos %}
+      <tbody class="libro-asiento">
+        {% for l in lineas %}
+        <tr>
+          {% if forloop.first %}
+          <td class="text-nowrap" rowspan="{{ lineas|length }}">{{ asiento.fecha|date:"d/m/Y" }}</td>
+          <td class="text-center" rowspan="{{ lineas|length }}"><a class="libro-numero" href="{% url 'contabilidad:asiento_detalle' asiento.pk %}" title="Ver el asiento">{{ asiento.numero }}</a></td>
+          {% endif %}
+          <td class="{% if l.haber %}libro-haber{% endif %}"><span class="font-monospace small text-body-secondary">{{ l.cuenta.codigo }}</span> {{ l.cuenta.nombre }}</td>
+          <td>{{ l.detalle|default:asiento.concepto }}{% if l.tercero_visible %}<div class="small text-body-secondary">{{ l.tercero_visible }}</div>{% endif %}</td>
+          {% if forloop.first %}<td class="small" rowspan="{{ lineas|length }}">{{ asiento.documento }}</td>{% endif %}
+          <td class="text-end text-nowrap">{% if l.debe %}{{ l.debe|dinero }}{% endif %}</td>
+          <td class="text-end text-nowrap">{% if l.haber %}{{ l.haber|dinero }}{% endif %}</td>
+          {% if forloop.first %}<td class="small" rowspan="{{ lineas|length }}">{{ asiento.observaciones }}</td>{% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% empty %}
+      <tbody><tr><td colspan="8" class="text-center text-body-secondary py-4">No hay asientos contabilizados en el período en {{ request.empresa }}.</td></tr></tbody>
+      {% endfor %}
+      <tfoot><tr class="libro-totales">
+        <td colspan="5">TOTALES DEL PERÍODO</td>
+        <td class="text-end text-nowrap">{{ libro.debe|dinero }}</td>
+        <td class="text-end text-nowrap">{{ libro.haber|dinero }}</td>
+        <td>{% if libro.cuadrado %}<span class="libro-estado libro-cuadrado"><i class="bi bi-check2-circle me-1" aria-hidden="true"></i>CUADRADO</span>{% else %}<span class="libro-estado libro-revisar"><i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>REVISAR DIFERENCIA</span>{% endif %}</td>
+      </tr></tfoot>
+    </table></div>
+  </div>
+</div>
+{% endblock %}

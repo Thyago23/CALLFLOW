@@ -303,7 +303,7 @@ class SeguimientoForm(Base, forms.Form):
 class AsientoForm(Base, forms.ModelForm):
     class Meta:
         model = Asiento
-        fields = ["fecha", "tipo", "concepto", "documento"]
+        fields = ["fecha", "tipo", "concepto", "documento", "observaciones"]
         widgets = {"fecha": _FECHA}
 
     def clean_fecha(self):

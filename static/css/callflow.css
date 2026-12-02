@@ -2087,3 +2087,49 @@ a.enlace-modulo:hover { background: var(--cf-fondo); color: var(--bs-body-color)
 .tarjeta-indicador:hover { border-color: #b9d6ee; box-shadow: 0 6px 20px rgba(0, 98, 168, 0.08); }
 .tarjeta-indicador .card-body { display: flex; flex-direction: column; gap: 0.15rem; }
 .tarjeta-indicador .fs-3, .tarjeta-indicador .fs-5 { line-height: 1.15; }
+
+/* --------------------------------------------------------------------------- libros contables (colores de Multivisas)
+   Azul marino y magenta del logo (static/img/logo-multivisa.png). Solo dentro de .libro-multivisas. */
+.libro-multivisas {
+  --mv-marino: #002352;
+  --mv-magenta: #e6007e;
+  --mv-marino-suave: #e6eaf0;
+  --mv-franja: #f3f5f9;
+}
+.libro-multivisas .btn-libro { background: var(--mv-marino); border-color: var(--mv-marino); color: #fff; }
+.libro-multivisas .btn-libro:hover, .libro-multivisas .btn-libro:focus-visible { background: #001838; border-color: #001838; color: #fff; }
+.libro-multivisas .btn-outline-libro { border-color: var(--mv-magenta); color: var(--mv-magenta); }
+.libro-multivisas .btn-outline-libro:hover, .libro-multivisas .btn-outline-libro:focus-visible { background: var(--mv-magenta); color: #fff; }
+.libro-hoja { overflow: hidden; border-color: var(--mv-marino-suave); }
+.libro-cabecera { text-align: center; }
+.libro-empresa { background: var(--mv-marino); color: #fff; font-weight: 700; font-size: 1.15rem; letter-spacing: .04em; padding: .55rem 1rem; }
+.libro-nombre { color: var(--mv-magenta); font-weight: 700; letter-spacing: .08em; padding: .4rem 1rem .3rem; border-bottom: 3px solid var(--mv-magenta); }
+.libro-periodo { color: var(--mv-marino); font-style: italic; font-size: .875rem; padding: .35rem 1rem; text-align: left; }
+.libro-tabla thead th { background: var(--mv-marino); color: #fff; font-weight: 600; font-size: .8rem; vertical-align: middle;
+  border-bottom: 3px solid var(--mv-magenta); white-space: nowrap; }
+.libro-tabla tbody.libro-asiento { border-top: 2px solid var(--mv-magenta); }
+.libro-tabla tbody.libro-asiento:nth-of-type(even) > tr > td { background: var(--mv-franja); }
+.libro-tabla .libro-numero { display: inline-block; min-width: 2rem; color: var(--mv-magenta); font-weight: 700; text-decoration: none; }
+.libro-tabla .libro-numero:hover, .libro-tabla .libro-numero:focus-visible { text-decoration: underline; }
+.libro-tabla .libro-haber { padding-left: 2rem; } /* como en el libro escrito a mano: la cuenta del haber va sangrada */
+.libro-tabla tfoot .libro-totales td { background: var(--mv-marino-suave); color: var(--mv-marino); font-weight: 700; border-top: 3px solid var(--mv-marino); }
+.libro-estado { display: inline-block; padding: .2rem .6rem; border-radius: 999px; font-size: .75rem; font-weight: 700; color: #fff; white-space: nowrap; }
+.libro-cuadrado { background: var(--mv-marino); }
+.libro-revisar { background: var(--mv-magenta); }
+[data-bs-theme="dark"] .libro-multivisas { --mv-marino-suave: #1d2a3d; --mv-franja: #161f2c; }
+[data-bs-theme="dark"] .libro-tabla .libro-numero, [data-bs-theme="dark"] .libro-nombre { color: #ff4fa8; }
+[data-bs-theme="dark"] .libro-periodo, [data-bs-theme="dark"] .libro-tabla tfoot .libro-totales td { color: #c9d6ea; }
+/* Libro mayor: una tarjeta por cuenta con los colores de Multivisas. */
+.libro-tarjeta { border-top: 4px solid var(--mv-magenta); }
+.libro-tarjeta-cabecera { background: var(--mv-marino-suave); padding: .6rem 1rem; }
+.libro-rotulo { color: var(--mv-marino); font-weight: 700; font-size: .8rem; }
+.libro-dato { color: var(--mv-magenta); font-weight: 700; }
+.libro-sub { color: var(--mv-marino); opacity: .75; }
+.libro-enlace { color: var(--mv-marino); font-weight: 600; }
+.libro-chip { display: inline-block; padding: .2rem .6rem; border-radius: 999px; font-size: .75rem; text-decoration: none;
+  color: var(--mv-marino); background: var(--mv-marino-suave); border: 1px solid transparent; }
+.libro-chip:hover, .libro-chip:focus-visible { border-color: var(--mv-magenta); color: var(--mv-magenta); }
+.libro-multivisas .table-light > td { background: var(--mv-franja); }
+[data-bs-theme="dark"] .libro-dato { color: #ff4fa8; }
+[data-bs-theme="dark"] .libro-rotulo, [data-bs-theme="dark"] .libro-sub, [data-bs-theme="dark"] .libro-enlace,
+[data-bs-theme="dark"] .libro-chip { color: #c9d6ea; }

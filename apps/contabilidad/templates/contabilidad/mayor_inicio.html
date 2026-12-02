@@ -3,32 +3,61 @@
 {% block titulo %}Libro mayor · {{ request.empresa }}{% endblock %}
 {% block contenido %}
 {% include "contabilidad/_subnav.html" %}
-<h2 class="h4 mb-0">Libro mayor</h2>
-<p class="text-body-secondary small">Elija una cuenta para ver sus movimientos y su saldo. Una cuenta de grupo incluye sus subcuentas.</p>
+<div class="libro-multivisas">
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+  <div>
+    <h2 class="h4 mb-0">Libro mayor</h2>
+    <p class="text-body-secondary small mb-2">Se llena solo: cada asiento que se contabiliza en el libro diario queda registrado en el mayor de sus cuentas. Período: <strong>{{ periodo }}</strong>.</p>
+  </div>
+  <a class="btn btn-outline-libro" href="?{% if fechas %}{{ fechas }}&amp;{% else %}desde=&amp;hasta=&amp;{% endif %}formato=excel"><i class="bi bi-file-earmark-excel me-1" aria-hidden="true"></i>Descargar Excel</a>
+</div>
+{% if borradores %}<div class="alert alert-warning py-2 small"><i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>Hay {{ borradores }} asiento{{ borradores|pluralize }} en borrador: no aparece{{ borradores|pluralize:"n" }} en el mayor hasta contabilizarlo{{ borradores|pluralize }}. <a href="{% url 'contabilidad:diario' %}?estado=BORRADOR">Ver borradores</a></div>{% endif %}
+
 <form class="row g-2 mb-4 align-items-end" method="get">
-  <div class="col-md-5"><label class="form-label small mb-1" for="cuenta">Cuenta</label>
-    <select id="cuenta" name="cuenta" class="form-select" required>
-      <option value="">Seleccione una cuenta</option>
-      {% for c in cuentas %}<option value="{{ c.pk }}">{{ c.codigo }} · {{ c.nombre }}</option>{% endfor %}
-    </select></div>
   <div class="col-6 col-md-2"><label class="form-label small mb-1" for="desde">Desde</label><input id="desde" type="date" name="desde" value="{{ desde|date:'Y-m-d' }}" class="form-control"></div>
   <div class="col-6 col-md-2"><label class="form-label small mb-1" for="hasta">Hasta</label><input id="hasta" type="date" name="hasta" value="{{ hasta|date:'Y-m-d' }}" class="form-control"></div>
-  <div class="col-md-3"><button class="btn btn-primary" type="submit">Ver mayor</button></div>
+  <div class="col-md-5"><label class="form-label small mb-1" for="cuenta">Solo una cuenta (opcional)</label>
+    <select id="cuenta" name="cuenta" class="form-select">
+      <option value="">Todas las cuentas con movimiento</option>
+      {% for c in cuentas %}<option value="{{ c.pk }}">{{ c.codigo }} · {{ c.nombre }}</option>{% endfor %}
+    </select></div>
+  <div class="col-md-3"><button class="btn btn-libro" type="submit">Ver mayor</button></div>
 </form>
 
-<h3 class="h6">Cuentas con movimientos{% if desde or hasta %} en el período{% endif %}</h3>
-<div class="card"><div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0">
-  <thead><tr><th scope="col">Código</th><th scope="col">Cuenta</th><th scope="col" class="text-end">Debe</th><th scope="col" class="text-end">Haber</th><th scope="col" class="text-end">Saldo</th></tr></thead>
-  <tbody>
-  {% for f, saldo in con_movimiento %}
-    <tr><td class="font-monospace small text-nowrap">{{ f.cuenta.codigo }}</td>
-      <td><a href="{% url 'contabilidad:mayor' f.cuenta.pk %}{% if fechas %}?{{ fechas }}{% endif %}">{{ f.cuenta.nombre }}</a></td>
-      <td class="text-end text-nowrap">$ {{ f.debe|dinero }}</td>
-      <td class="text-end text-nowrap">$ {{ f.haber|dinero }}</td>
-      <td class="text-end text-nowrap fw-semibold">$ {{ saldo|dinero }}</td></tr>
-  {% empty %}
-    <tr><td colspan="5" class="text-center text-body-secondary py-4">No hay asientos contabilizados{% if desde or hasta %} en esas fechas{% endif %} en {{ request.empresa }}.</td></tr>
-  {% endfor %}
-  </tbody>
-</table></div></div>
+{% if tarjetas %}
+<nav class="mb-3 small" aria-label="Cuentas del mayor">
+  {% for t in tarjetas %}<a class="libro-chip me-1 mb-1" href="#cuenta-{{ t.cuenta.pk }}"><span class="font-monospace">{{ t.cuenta.codigo }}</span> {{ t.cuenta.nombre }}</a>{% endfor %}
+</nav>
+{% endif %}
+
+{% for t in tarjetas %}
+<section class="card mb-4 libro-hoja libro-tarjeta" id="cuenta-{{ t.cuenta.pk }}" aria-labelledby="titulo-{{ t.cuenta.pk }}">
+  <div class="libro-tarjeta-cabecera d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <h3 class="h6 mb-0" id="titulo-{{ t.cuenta.pk }}"><span class="libro-rotulo">Código de cuenta:</span> <span class="font-monospace libro-dato">{{ t.cuenta.codigo }}</span>
+      <span class="libro-rotulo ms-2">Nombre de la cuenta:</span> <span class="libro-dato">{{ t.cuenta.nombre|upper }}</span>
+      <span class="small fw-normal libro-sub">· {{ t.cuenta.get_tipo_display|lower }}, naturaleza {{ t.cuenta.get_naturaleza_display|lower }}</span></h3>
+    <a class="small libro-enlace" href="{% url 'contabilidad:mayor' t.cuenta.pk %}{% if fechas %}?{{ fechas }}{% endif %}">Abrir cuenta</a>
+  </div>
+  <div class="table-responsive"><table class="table table-sm align-middle mb-0 libro-tabla">
+    <thead><tr><th scope="col">Fecha</th><th scope="col">N.º asiento</th><th scope="col">Detalle / concepto</th><th scope="col" class="text-end">Debe</th><th scope="col" class="text-end">Haber</th><th scope="col" class="text-end">Saldo</th></tr></thead>
+    <tbody>
+      {% if desde %}<tr class="table-light"><td class="text-nowrap small">{{ desde|date:"d/m/Y" }}</td><td></td><td class="small text-body-secondary">Saldo anterior</td><td></td><td></td><td class="text-end text-nowrap">$ {{ t.anterior|dinero }}</td></tr>{% endif %}
+      {% for l, saldo in t.filas %}
+      <tr><td class="text-nowrap">{{ l.asiento.fecha|date:"d/m/Y" }}</td>
+        <td><a class="libro-numero" href="{% url 'contabilidad:asiento_detalle' l.asiento_id %}">{{ l.asiento.numero }}</a></td>
+        <td>{{ l.detalle|default:l.asiento.concepto }}{% if l.tercero_visible %}<div class="small text-body-secondary">{{ l.tercero_visible }}</div>{% endif %}</td>
+        <td class="text-end text-nowrap">{% if l.debe %}$ {{ l.debe|dinero }}{% endif %}</td>
+        <td class="text-end text-nowrap">{% if l.haber %}$ {{ l.haber|dinero }}{% endif %}</td>
+        <td class="text-end text-nowrap">$ {{ saldo|dinero }}</td></tr>
+      {% empty %}
+      <tr><td colspan="6" class="small text-body-secondary">Sin movimientos en el período.</td></tr>
+      {% endfor %}
+    </tbody>
+    <tfoot><tr class="libro-totales"><td colspan="3">Total</td><td class="text-end text-nowrap">$ {{ t.debe|dinero }}</td><td class="text-end text-nowrap">$ {{ t.haber|dinero }}</td><td class="text-end text-nowrap">$ {{ t.final|dinero }}</td></tr></tfoot>
+  </table></div>
+</section>
+{% empty %}
+<div class="card"><div class="card-body text-center text-body-secondary py-4">No hay asientos contabilizados{% if desde or hasta %} en el período{% endif %} en {{ request.empresa }}. Cuando contabilice un asiento en el libro diario, aparecerá aquí.</div></div>
+{% endfor %}
+</div>
 {% endblock %}

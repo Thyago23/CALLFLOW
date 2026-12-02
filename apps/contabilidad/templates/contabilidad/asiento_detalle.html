@@ -12,6 +12,7 @@
     </h2>
     <div class="text-body-secondary">{{ asiento.fecha|date:"d/m/Y" }} · {{ asiento.get_tipo_display }} · Período {{ asiento.periodo }}{% if asiento.documento %} · Doc. {{ asiento.documento }}{% endif %}</div>
     <div class="fw-semibold mt-1">{{ asiento.concepto }}</div>
+    {% if asiento.observaciones %}<div class="small text-body-secondary">Observaciones: {{ asiento.observaciones }}</div>{% endif %}
   </div>
   <div class="d-flex flex-wrap gap-2 align-items-start">
     {% if asiento.es_borrador %}
@@ -41,12 +42,16 @@
 
 {% if asiento.estado == 'ANULADO' %}<div class="alert alert-secondary">Anulado el {{ asiento.anulado_en|date:"d/m/Y H:i" }} por {{ asiento.anulado_por.get_full_name|default:asiento.anulado_por }}: {{ asiento.motivo_anulacion }}</div>{% endif %}
 {% if asiento.es_borrador and diferencia %}<div class="alert alert-warning">El asiento no cuadra: diferencia de $ {{ diferencia|dinero }}. Corríjalo antes de contabilizarlo.</div>{% endif %}
+{% if asiento.estado == 'CONTABILIZADO' %}<div class="alert alert-success py-2 small"><i class="bi bi-journal-bookmark me-1" aria-hidden="true"></i>Registrado en el libro mayor de:
+  {% for c in cuentas_mayor %}<a class="ms-1" href="{% url 'contabilidad:mayor' c.pk %}"><span class="font-monospace">{{ c.codigo }}</span> {{ c.nombre }}</a>{% if not forloop.last %} ·{% endif %}{% endfor %}</div>
+{% elif asiento.es_borrador %}<div class="alert alert-info py-2 small"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>Mientras sea borrador no pasa al libro mayor. Al contabilizarlo se registra solo en el mayor de cada cuenta.</div>
+{% elif asiento.estado == 'ANULADO' %}<div class="alert alert-secondary py-2 small">Al anularse salió del libro mayor y del balance.</div>{% endif %}
 
 <div class="card mb-3"><div class="table-responsive"><table class="table table-sm align-middle mb-0">
   <thead><tr><th scope="col">Cuenta</th><th scope="col">Detalle</th><th scope="col" class="d-none d-md-table-cell">Tercero</th><th scope="col" class="text-end">Debe</th><th scope="col" class="text-end">Haber</th></tr></thead>
   <tbody>
   {% for l in lineas %}
-    <tr><td><span class="font-monospace small">{{ l.cuenta.codigo }}</span> {{ l.cuenta.nombre }}</td><td>{{ l.detalle }}</td>
+    <tr><td>{% if asiento.estado == 'CONTABILIZADO' %}<a href="{% url 'contabilidad:mayor' l.cuenta_id %}" title="Ver en el libro mayor"><span class="font-monospace small">{{ l.cuenta.codigo }}</span> {{ l.cuenta.nombre }}</a>{% else %}<span class="font-monospace small">{{ l.cuenta.codigo }}</span> {{ l.cuenta.nombre }}{% endif %}</td><td>{{ l.detalle }}</td>
       <td class="d-none d-md-table-cell small">{{ l.tercero_visible }}</td>
       <td class="text-end text-nowrap">{% if l.debe %}$ {{ l.debe|dinero }}{% endif %}</td>
       <td class="text-end text-nowrap">{% if l.haber %}$ {{ l.haber|dinero }}{% endif %}</td></tr>

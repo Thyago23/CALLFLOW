@@ -1,0 +1,8 @@
+{# Pestañas del libro diario: el libro (como el Excel) y la lista de asientos con borradores y anulados. #}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <ul class="nav nav-pills pestanas-diario">
+    <li class="nav-item"><a class="nav-link {% if vista_libro %}active{% endif %}" href="{% url 'contabilidad:diario' %}"><i class="bi bi-journal-text me-1" aria-hidden="true"></i>Libro diario</a></li>
+    <li class="nav-item"><a class="nav-link {% if not vista_libro %}active{% endif %}" href="{% url 'contabilidad:diario' %}?vista=asientos"><i class="bi bi-list-check me-1" aria-hidden="true"></i>Asientos, borradores y anulados{% if borradores %} <span class="badge rounded-pill bg-warning text-dark">{{ borradores }}</span>{% endif %}</a></li>
+  </ul>
+  {% if perms.contabilidad.add_asiento %}<a class="btn btn-primary" href="{% url 'contabilidad:asiento_crear' %}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo asiento</a>{% endif %}
+</div>
