@@ -308,6 +308,33 @@ def borrar_borrador(asiento: Asiento):
         raise ValidationError(mensaje_bd(error)) from error
 
 
+@dataclass
+class LibroDiario:
+    """El libro diario como la hoja del Excel: una fila por línea de cada asiento contabilizado y los totales."""
+
+    asientos: list  # [(asiento, [líneas])]
+    debe: Decimal
+    haber: Decimal
+
+    @property
+    def cuadrado(self) -> bool:
+        return self.debe == self.haber
+
+
+def libro_diario(empresa: Empresa, desde: date | None = None, hasta: date | None = None) -> LibroDiario:
+    """Solo los contabilizados (los borradores todavía no están en el libro y los anulados ya no cuentan)."""
+    lineas = (_lineas_contabilizadas(empresa, desde, hasta).select_related("asiento", "cuenta", "cliente", "proveedor")
+              .order_by("asiento__fecha", "asiento__numero", "orden", "pk"))
+    asientos, debe, haber = [], CERO, CERO
+    for linea in lineas:
+        if not asientos or asientos[-1][0].pk != linea.asiento_id:
+            asientos.append((linea.asiento, []))
+        asientos[-1][1].append(linea)
+        debe += linea.debe
+        haber += linea.haber
+    return LibroDiario(asientos, debe, haber)
+
+
 # --------------------------------------------------------------------------- balance y mayor
 @dataclass
 class FilaBalance:
@@ -384,6 +411,56 @@ def libro_mayor(empresa: Empresa, cuenta: CuentaContable, desde: date | None = N
 
 def _con_naturaleza(cuenta: CuentaContable, debe: Decimal, haber: Decimal) -> Decimal:
     return debe - haber if cuenta.naturaleza == CuentaContable.Naturaleza.DEUDORA else haber - debe
+
+
+@dataclass
+class TarjetaMayor:
+    """La «tarjeta» de una cuenta en el libro mayor (como cada tabla de la hoja «Libro mayor» del Excel)."""
+
+    cuenta: CuentaContable
+    anterior: Decimal = CERO
+    filas: list = field(default_factory=list)  # (línea, saldo acumulado)
+    debe: Decimal = CERO
+    haber: Decimal = CERO
+
+    @property
+    def final(self) -> Decimal:
+        return self.anterior + _con_naturaleza(self.cuenta, self.debe, self.haber)
+
+
+def libro_mayor_general(empresa: Empresa, desde: date | None = None, hasta: date | None = None) -> list[TarjetaMayor]:
+    """
+    El libro mayor completo: una tarjeta por cuenta con lo que se contabilizó en el libro diario.
+    No se registra aparte: sale de las líneas de los asientos contabilizados, así que cada asiento que se
+    contabiliza aparece solo en el mayor de sus cuentas (y uno que se anula, desaparece de él).
+    Incluye las cuentas sin movimiento en el período que traen saldo de antes.
+    """
+    tarjetas: dict[int, TarjetaMayor] = {}
+    cuentas = {c.pk: c for c in CuentaContable.objects.all()}
+    if desde:
+        previos = (_lineas_contabilizadas(empresa, None, desde - timedelta(days=1))
+                   .values("cuenta_id").annotate(d=Sum("debe"), h=Sum("haber")))
+        for p in previos:
+            cuenta = cuentas[p["cuenta_id"]]
+            anterior = _con_naturaleza(cuenta, p["d"], p["h"])
+            if anterior:
+                tarjetas[cuenta.pk] = TarjetaMayor(cuenta, anterior=anterior)
+    lineas = (_lineas_contabilizadas(empresa, desde, hasta).select_related("asiento", "cliente", "proveedor")
+              .order_by("asiento__fecha", "asiento__numero", "orden", "pk"))
+    for linea in lineas:
+        cuenta = cuentas[linea.cuenta_id]
+        linea.cuenta = cuenta
+        tarjeta = tarjetas.setdefault(cuenta.pk, TarjetaMayor(cuenta))
+        tarjeta.debe += linea.debe
+        tarjeta.haber += linea.haber
+        tarjeta.filas.append((linea, tarjeta.final))
+    return sorted(tarjetas.values(), key=lambda t: orden_codigo(t.cuenta.codigo))
+
+
+def cuentas_del_asiento(asiento: Asiento) -> list[CuentaContable]:
+    """Las cuentas en cuyo mayor queda registrado el asiento (sin repetir, en orden del plan)."""
+    cuentas = {linea.cuenta.pk: linea.cuenta for linea in asiento.lineas.select_related("cuenta")}
+    return sorted(cuentas.values(), key=lambda c: orden_codigo(c.codigo))
 
 
 # --------------------------------------------------------------------------- estados financieros

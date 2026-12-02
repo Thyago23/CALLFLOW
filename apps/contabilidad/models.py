@@ -448,6 +448,8 @@ class Asiento(ModeloBase):
     concepto = models.CharField(max_length=255)
     documento = models.CharField("documento soporte", max_length=80, blank=True, default="",
                                  help_text="Factura, comprobante, estado de cuenta… (el número o la referencia).")
+    observaciones = models.CharField(max_length=255, blank=True, default="",
+                                     help_text="Columna «Observaciones» del libro diario.")
     estado = models.CharField(max_length=13, choices=Estado.choices, default=Estado.BORRADOR, editable=False)
     registrado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
                                        related_name="+")

@@ -6,8 +6,9 @@
         <th scope="col">Fecha</th>
         {% if mostrar_material %}<th scope="col">Material</th>{% endif %}
         <th scope="col">Tipo</th>
-        <th scope="col" class="text-end">Cantidad</th>
-        <th scope="col" class="text-end">Stock después</th>
+        <th scope="col" class="text-end">Entra</th>
+        <th scope="col" class="text-end">Sale</th>
+        <th scope="col" class="text-end">Saldo</th>
         <th scope="col" class="d-none d-md-table-cell">Motivo</th>
         <th scope="col" class="d-none d-lg-table-cell">Responsable</th>
       </tr>
@@ -19,11 +20,13 @@
         {% if mostrar_material %}<td>{% if mv.material.eliminado_en %}{{ mv.material.nombre }} <span class="badge bg-secondary-subtle text-secondary-emphasis">eliminado</span>{% else %}<a class="text-reset" href="{% url 'inventario:material_detalle' mv.material_id %}">{{ mv.material.nombre }}</a>{% endif %}</td>{% endif %}
         <td><span class="tipo-movimiento tipo-{{ mv.tipo|lower }}">{{ mv.get_tipo_display }}</span></td>
         {% if mv.tipo == "ENTRADA" or mv.tipo == "AJUSTE_POSITIVO" %}
-        <td class="text-end fw-semibold text-nowrap text-success">+{{ mv.cantidad|floatformat:"-2" }}</td>
+        <td class="text-end fw-semibold text-nowrap text-success">{{ mv.cantidad|floatformat:"-2" }}</td>
+        <td class="text-end text-body-tertiary">—</td>
         {% else %}
-        <td class="text-end fw-semibold text-nowrap text-danger">−{{ mv.cantidad|floatformat:"-2" }}</td>
+        <td class="text-end text-body-tertiary">—</td>
+        <td class="text-end fw-semibold text-nowrap text-danger">{{ mv.cantidad|floatformat:"-2" }}</td>
         {% endif %}
-        <td class="text-end">{{ mv.stock_resultante|floatformat:"-2" }}</td>
+        <td class="text-end fw-semibold">{{ mv.stock_resultante|floatformat:"-2" }}</td>
         <td class="d-none d-md-table-cell small">{{ mv.motivo|default:"—" }}</td>
         <td class="d-none d-lg-table-cell small">{% if mv.responsable %}{{ mv.responsable.get_full_name|default:mv.responsable.username }}{% else %}—{% endif %}</td>
       </tr>

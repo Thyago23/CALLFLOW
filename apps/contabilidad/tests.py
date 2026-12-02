@@ -315,6 +315,32 @@ class LibroDiarioTests(BaseContabilidad):
         _, _, ingreso = servicios.libro_mayor(self.multivisas, self.c["4.1.01.02"], None, None)
         self.assertEqual(ingreso, D("50"))  # acreedora: el haber suma
 
+    def test_lo_contabilizado_en_el_diario_pasa_solo_al_mayor(self):
+        borrador = self.asiento(lineas=(("1.1.01.02", "60", "0"), ("4.1.01.02", "0", "60")))
+        self.assertEqual(servicios.libro_mayor_general(self.multivisas), [])  # el borrador todavía no
+        servicios.contabilizar(borrador, self.contadora)
+        servicios.contabilizar(self.asiento(lineas=(("6.1.07", "31", "0"), ("1.1.01.02", "0", "31"))), self.contadora)
+        servicios.contabilizar(self.asiento(empresa=self.tyt, lineas=(("1.1.01.02", "9", "0"), ("4.2.02", "0", "9"))),
+                               self.contadora)
+        tarjetas = {t.cuenta.codigo: t for t in servicios.libro_mayor_general(self.multivisas)}
+        self.assertEqual(list(tarjetas), ["1.1.01.02", "4.1.01.02", "6.1.07"])  # en orden del plan, solo Multivisas
+        t = tarjetas["1.1.01.02"]
+        self.assertEqual(([s for _, s in t.filas], t.debe, t.haber, t.final), ([D("60"), D("29")], D("60"), D("31"), D("29")))
+        self.assertEqual(tarjetas["4.1.01.02"].final, D("60"))  # acreedora
+        self.assertEqual([c.codigo for c in servicios.cuentas_del_asiento(borrador)], ["1.1.01.02", "4.1.01.02"])
+        # Anulado: sale del mayor.
+        servicios.anular_asiento(Asiento.objects.get(pk=borrador.pk), self.contadora, "Duplicado")
+        self.assertEqual(servicios.libro_mayor_general(self.multivisas)[0].final, D("-31"))
+
+    def test_mayor_general_con_saldo_anterior(self):
+        servicios.contabilizar(self.asiento(fecha=HOY - timedelta(days=5), lineas=(
+            ("1.1.01.01", "100", "0"), ("4.1.01.02", "0", "100"))), self.contadora)
+        servicios.contabilizar(self.asiento(lineas=(("6.1.07", "40", "0"), ("1.1.01.01", "0", "40"))), self.contadora)
+        tarjetas = {t.cuenta.codigo: t for t in servicios.libro_mayor_general(self.multivisas, desde=HOY - timedelta(days=1))}
+        caja = tarjetas["1.1.01.01"]
+        self.assertEqual((caja.anterior, len(caja.filas), caja.final), (D("100"), 1, D("60")))
+        self.assertEqual((tarjetas["4.1.01.02"].anterior, tarjetas["4.1.01.02"].filas), (D("100"), []))  # trae saldo
+
 
 # --------------------------------------------------------------------------- leads y clientes
 class CrmTests(BaseContabilidad):
@@ -408,6 +434,60 @@ class PantallasTests(BaseContabilidad):
         self.assertRedirects(r, reverse("contabilidad:asiento_detalle", args=[asiento.pk]))
         self.assertEqual((asiento.estado, asiento.numero, asiento.lineas.count()), ("CONTABILIZADO", 1, 2))
         self.assertEqual(asiento.lineas.get(debe=D("120")).cliente, cliente)
+
+    def test_pantalla_y_excel_del_mayor(self):
+        asiento = servicios.contabilizar(self.asiento(lineas=(("1.1.01.02", "60", "0"), ("4.1.01.02", "0", "60"))),
+                                         self.contadora)
+        r = self.client.get(reverse("contabilidad:mayor_inicio"))
+        self.assertContains(r, "1.1.01.02")
+        self.assertContains(r, "Cobro de trámite")
+        self.assertContains(self.client.get(reverse("contabilidad:asiento_detalle", args=[asiento.pk])),
+                            "Registrado en el libro mayor")
+        r = self.client.get(reverse("contabilidad:mayor_inicio") + "?desde=&hasta=&formato=excel")
+        self.assertEqual(r["Content-Type"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        import io
+
+        from openpyxl import load_workbook
+        hoja = load_workbook(io.BytesIO(r.content))["Libro mayor"]
+        valores = [c.value for fila in hoja.iter_rows() for c in fila if c.value is not None]
+        for esperado in ("LIBRO MAYOR", "Código de cuenta:", "1.1.01.02", "N.º asiento", "Saldo", "Total"):
+            self.assertIn(esperado, valores)
+
+    def test_libro_diario_como_el_excel(self):
+        a = self.asiento(lineas=(("1.1.01.02", "60", "0"), ("4.1.01.02", "0", "60")), documento="FAC-001",
+                         observaciones="Fondo de caja chica")
+        servicios.contabilizar(a, self.contadora)
+        self.asiento(lineas=(("1.1.01.01", "999", "0"), ("4.1.01.02", "0", "999")))  # borrador: fuera del libro
+        libro = servicios.libro_diario(self.multivisas)
+        self.assertEqual((len(libro.asientos), libro.debe, libro.haber, libro.cuadrado), (1, D("60"), D("60"), True))
+
+        r = self.client.get(reverse("contabilidad:diario"))
+        self.assertTemplateUsed(r, "contabilidad/libro_diario.html")
+        for texto in ("LIBRO DIARIO", "N.º de comprobante", "FAC-001", "Fondo de caja chica", "TOTALES DEL PERÍODO",
+                      "CUADRADO", "libro-multivisas"):
+            self.assertContains(r, texto)
+        self.assertNotContains(r, "999,00")
+        # La lista de asientos (con borradores) sigue en su pestaña.
+        self.assertTemplateUsed(self.client.get(reverse("contabilidad:diario") + "?vista=asientos"), "contabilidad/diario.html")
+        self.assertTemplateUsed(self.client.get(reverse("contabilidad:diario") + "?estado=BORRADOR"), "contabilidad/diario.html")
+
+        r = self.client.get(reverse("contabilidad:diario") + "?desde=&hasta=&formato=excel")
+        import io
+
+        from openpyxl import load_workbook
+        hoja = load_workbook(io.BytesIO(r.content))["Libro diario"]
+        self.assertEqual([c.value for c in hoja[5]], ["Fecha", "N.º asiento", "Nombre de la cuenta",
+                                                      "Detalle / concepto de la operación", "N.º de comprobante",
+                                                      "Debe ($)", "Haber ($)", "Observaciones"])
+        self.assertEqual((hoja["B6"].value, hoja["E6"].value, hoja["F6"].value, hoja["G7"].value), (1, "FAC-001", 60, 60))
+        self.assertEqual(hoja["A8"].value, "TOTALES DEL PERÍODO")
+        self.assertIn("CUADRADO", hoja["H8"].value)
+        self.assertEqual(hoja["A1"].fill.fgColor.rgb[-6:], "002352")  # marino de Multivisas
+
+    def test_al_contabilizar_avisa_las_cuentas_del_mayor(self):
+        asiento = self.asiento()
+        r = self.client.post(reverse("contabilidad:asiento_contabilizar", args=[asiento.pk]), follow=True)
+        self.assertContains(r, "registrado en el libro mayor (2 cuentas")
 
     def test_asiento_descuadrado_queda_en_borrador(self):
         datos = {"fecha": HOY.isoformat(), "tipo": "DIARIO", "concepto": "x", "lineas-TOTAL_FORMS": "2",

@@ -2,7 +2,7 @@
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db.models import Count, Q, Sum
-from django.http import FileResponse, Http404
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -10,7 +10,7 @@ from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
 from . import empresa as empresas
-from . import servicios
+from . import libros_excel, servicios
 from .empresa import con_empresa
 from .forms import (ActivoFijoForm, AsientoForm, CuentaContableForm, CuentaFinancieraForm, LineaFormSet, MotivoForm,
                     MovimientoForm, TraspasoForm, iniciales_de_lineas, terceros_de)
@@ -24,6 +24,12 @@ def _rango(request):
 def _fechas(desde=None, hasta=None) -> str:
     """Querystring con el período, para que los enlaces al mayor lo conserven."""
     return "&".join(f"{k}={v:%Y-%m-%d}" for k, v in (("desde", desde), ("hasta", hasta)) if v)
+
+
+def _excel(contenido: bytes, nombre: str) -> HttpResponse:
+    respuesta = HttpResponse(contenido, content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    respuesta["Content-Disposition"] = f'attachment; filename="{nombre.replace("/", "-")}.xlsx"'
+    return respuesta
 
 
 def _errores(form, error: ValidationError):
@@ -274,8 +280,30 @@ def cuenta_editar(request, pk):
 
 
 # --------------------------------------------------------------------------- libro diario
+def _periodo_del_anio(request):
+    """Sin fechas en la dirección, el año en curso (como el «Período: 2026» del Excel)."""
+    if "desde" not in request.GET and "hasta" not in request.GET:
+        hoy = timezone.localdate()
+        return hoy.replace(month=1, day=1), hoy.replace(month=12, day=31)
+    return _rango(request)
+
+
 @con_empresa("contabilidad.view_asiento")
 def diario(request):
+    """
+    Libro diario con el formato de la hoja del Excel (una fila por cuenta de cada asiento contabilizado).
+    Con ?vista=asientos (o al filtrar por estado, tipo o texto), la lista de asientos con borradores y anulados.
+    """
+    if request.GET.get("vista") != "asientos" and not any(request.GET.get(k) for k in ("estado", "tipo", "q")):
+        desde, hasta = _periodo_del_anio(request)
+        libro = servicios.libro_diario(request.empresa, desde, hasta)
+        if request.GET.get("formato") == "excel":
+            contenido = libros_excel.generar_diario(request.empresa, libro, desde=desde, hasta=hasta)
+            return _excel(contenido, f"Libro diario {request.empresa.nombre} {libros_excel.texto_periodo(desde, hasta)}")
+        return render(request, "contabilidad/libro_diario.html", {
+            "libro": libro, "desde": desde, "hasta": hasta, "fechas": _fechas(desde, hasta),
+            "periodo": libros_excel.texto_periodo(desde, hasta), "seccion": "diario",
+            "borradores": Asiento.objects.filter(empresa=request.empresa, estado=Asiento.Estado.BORRADOR).count()})
     qs = (Asiento.objects.filter(empresa=request.empresa).annotate(total=Sum("lineas__debe"), n_lineas=Count("lineas"))
           .order_by("-fecha", "-numero", "-pk"))
     estado, tipo, texto = request.GET.get("estado", ""), request.GET.get("tipo", ""), request.GET.get("q", "").strip()
@@ -295,7 +323,14 @@ def diario(request):
         qs = qs.filter(fecha__lte=hasta)
     return render(request, "contabilidad/diario.html", {
         "asientos": qs[:500], "estado": estado, "tipo": tipo, "q": texto, "desde": desde, "hasta": hasta,
-        "estados": Asiento.Estado.choices, "tipos": Asiento.Tipo.choices, "seccion": "diario"})
+        "estados": Asiento.Estado.choices, "tipos": Asiento.Tipo.choices, "seccion": "diario",
+        "borradores": Asiento.objects.filter(empresa=request.empresa, estado=Asiento.Estado.BORRADOR).count()})
+
+
+def _aviso_mayor(asiento: Asiento) -> str:
+    cuentas = servicios.cuentas_del_asiento(asiento)
+    lista = ", ".join(f"{c.codigo} {c.nombre}" for c in cuentas)
+    return f"Asiento N.º {asiento.numero} contabilizado y registrado en el libro mayor ({len(cuentas)} cuentas: {lista})."
 
 
 def _form_asiento(request, asiento: Asiento):
@@ -327,7 +362,7 @@ def _form_asiento(request, asiento: Asiento):
             if asiento.es_borrador:
                 messages.success(request, "Asiento guardado como borrador.")
             else:
-                messages.success(request, f"Asiento N.º {asiento.numero} contabilizado.")
+                messages.success(request, _aviso_mayor(asiento))
             return redirect("contabilidad:asiento_detalle", pk=asiento.pk)
     return render(request, "contabilidad/asiento_form.html", {
         "form": form, "lineas": lineas, "asiento": asiento, "nuevo": nuevo, "seccion": "diario",
@@ -361,6 +396,7 @@ def asiento_detalle(request, pk):
     debe, haber = servicios.totales(asiento)
     return render(request, "contabilidad/asiento_detalle.html", {
         "asiento": asiento, "lineas": lineas, "debe": debe, "haber": haber, "diferencia": debe - haber,
+        "cuentas_mayor": servicios.cuentas_del_asiento(asiento),
         "seccion": "saldos" if asiento.tipo == Asiento.Tipo.APERTURA else "diario", "motivo_form": MotivoForm()})
 
 
@@ -373,7 +409,7 @@ def asiento_contabilizar(request, pk):
     except ValidationError as error:
         messages.error(request, " ".join(error.messages))
     else:
-        messages.success(request, f"Asiento N.º {asiento.numero} contabilizado.")
+        messages.success(request, _aviso_mayor(asiento))
     return redirect("contabilidad:asiento_detalle", pk=pk)
 
 
@@ -441,21 +477,25 @@ def mayor(request, pk):
 
 @con_empresa("contabilidad.view_asiento")
 def mayor_inicio(request):
-    """Libro mayor: se elige la cuenta; abajo, las cuentas con movimientos en el período."""
-    desde, hasta = _rango(request)
+    """
+    Libro mayor general: una tarjeta por cuenta, armada sola con los asientos contabilizados del libro diario
+    (como la hoja «Libro mayor» del Excel). Sin fechas en la dirección, muestra el año en curso.
+    """
+    desde, hasta = _periodo_del_anio(request) if "cuenta" not in request.GET else _rango(request)
     fechas = _fechas(desde, hasta)
     elegida = request.GET.get("cuenta", "")
     if elegida.isdigit():
         cuenta = get_object_or_404(CuentaContable, pk=elegida)
         return redirect(reverse("contabilidad:mayor", args=[cuenta.pk]) + (f"?{fechas}" if fechas else ""))
-    filas, _, _ = servicios.balance_comprobacion(request.empresa, desde, hasta)
-    codigos = [f.cuenta.codigo for f in filas]
-    con_movimiento = [(f, servicios._con_naturaleza(f.cuenta, f.debe, f.haber)) for f in filas
-                      if not any(c.startswith(f"{f.cuenta.codigo}.") for c in codigos)]
+    tarjetas = servicios.libro_mayor_general(request.empresa, desde, hasta)
+    if request.GET.get("formato") == "excel":
+        contenido = libros_excel.generar_mayor(request.empresa, tarjetas, desde=desde, hasta=hasta)
+        return _excel(contenido, f"Libro mayor {request.empresa.nombre} {libros_excel.texto_periodo(desde, hasta)}")
     cuentas = sorted(CuentaContable.objects.filter(activa=True), key=lambda c: servicios.orden_codigo(c.codigo))
     return render(request, "contabilidad/mayor_inicio.html", {
-        "cuentas": cuentas, "con_movimiento": con_movimiento, "desde": desde, "hasta": hasta, "fechas": fechas,
-        "seccion": "mayor"})
+        "cuentas": cuentas, "tarjetas": tarjetas, "desde": desde, "hasta": hasta, "fechas": fechas,
+        "periodo": libros_excel.texto_periodo(desde, hasta), "seccion": "mayor",
+        "borradores": Asiento.objects.filter(empresa=request.empresa, estado=Asiento.Estado.BORRADOR).count()})
 
 
 def _nivel(request):
