@@ -86,7 +86,8 @@ def navegacion(request):
     from .push import clave_publica
 
     contexto = {"menu_secciones": menu_de(usuario), "vapid_publica": clave_publica(),
-                "campana_segundos": settings.CAMPANA_SEGUNDOS} | contadores(usuario)
+                "campana_segundos": settings.CAMPANA_SEGUNDOS, "asistencia_activa": settings.ASISTENCIA_ACTIVA,
+                } | contadores(usuario)
     contexto["jornada_abierta"] = jornada = _jornada_abierta(usuario)
     # «Salir a almorzar»: una vez por día, con la jornada abierta.
     contexto["puede_almorzar"] = jornada is not None and jornada.almuerzo_inicio is None

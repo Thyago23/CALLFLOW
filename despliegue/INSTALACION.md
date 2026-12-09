@@ -215,6 +215,7 @@ sudo -iu callflow
 cd /srv/callflow && git pull
 .venv/bin/pip install -r requirements-servidor.txt
 .venv/bin/python manage.py migrate
+.venv/bin/python manage.py inicializar_datos       # grupos de permisos por rol (p. ej. Contador) y catálogos nuevos
 .venv/bin/python manage.py collectstatic --noinput
 exit
 sudo systemctl reload callflow     # reinicia los procesos de Gunicorn sin cortar a nadie

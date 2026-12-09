@@ -62,6 +62,12 @@ class EntradaAlIniciarSesionTests(TestCase):
         self.ingresar(self.vendedor, a_las(8, 58, dia=date(2026, 11, 5)))
         self.assertEqual(RegistroAsistencia.objects.filter(empleado=self.empleado).count(), 2)
 
+    def test_con_la_asistencia_pausada_el_ingreso_no_marca_ni_genera_atraso(self):
+        with self.settings(ASISTENCIA_ACTIVA=False):
+            self.ingresar(self.vendedor, a_las(9, 40))
+            self.assertFalse(RegistroAsistencia.objects.exists())
+            self.assertFalse(NovedadAsistencia.objects.exists())
+
     def test_administrador_no_marca_entrada(self):
         self.ingresar(self.admin, a_las(9, 30))
         self.assertFalse(RegistroAsistencia.objects.exists())

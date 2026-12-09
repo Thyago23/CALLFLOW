@@ -6,6 +6,7 @@ y nunca impide iniciar sesión: si la entrada no se puede registrar, se avisa y 
 """
 import logging
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.signals import user_logged_in
 from django.core.exceptions import ValidationError
@@ -45,7 +46,7 @@ def _regreso_de_almuerzo(request, empleado, momento):
 @receiver(user_logged_in, dispatch_uid="asistencia_entrada_al_iniciar_sesion")
 def registrar_entrada_al_iniciar_sesion(sender, request, user, **kwargs):
     """Al iniciar sesión marca la entrada del día con la hora del servidor, o el regreso del almuerzo."""
-    if user.rol not in ROLES_QUE_MARCAN:
+    if not settings.ASISTENCIA_ACTIVA or user.rol not in ROLES_QUE_MARCAN:
         return
     empleado = getattr(user, "empleado", None)
     if empleado is None:

@@ -159,6 +159,11 @@ JORNADA_LABORAL = {
     "dias": [1, 2, 3, 4, 5],
 }
 
+# Interruptor de la asistencia. Apagado (ASISTENCIA_ACTIVA=no en el .env) mientras los empleados aún no usan
+# CALLFLOW: no se registran entradas al iniciar sesión, no se crean incidencias «sin salida» ni ausencias,
+# y la nómina no descuenta atrasos ni faltas (las novedades que ya existen se conservan, pero no se cobran).
+ASISTENCIA_ACTIVA = env_bool("ASISTENCIA_ACTIVA", True)
+
 # «Finalizar día»: si pasados estos minutos después de la hora de salida la persona no finalizó
 # su día, se crea una incidencia SIN_SALIDA y se avisa a los administradores.
 ASISTENCIA_MARGEN_SALIDA_MINUTOS = 60

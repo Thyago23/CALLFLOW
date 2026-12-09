@@ -161,6 +161,15 @@ class EstimacionMesTests(TestCase):
         self.assertEqual((e.tope_penalizaciones, e.ajuste_tope, e.total_descuentos, e.neto),
                          (D("40.00"), D("4.00"), D("40.00"), D("360.00")))
 
+    def test_con_la_asistencia_pausada_no_se_cobran_atrasos_ni_faltas(self):
+        self.novedad(0, "AUSENCIA", "NO_JUSTIFICADA")
+        self.novedad(2, "ATRASO", "NO_JUSTIFICADA", minutos=166)
+        with self.settings(ASISTENCIA_ACTIVA=False):
+            e = self.estimar()
+        self.assertEqual((e.descuentos, e.total_atrasos, e.llamados_ventana), ([], 0, 0))
+        self.assertEqual((e.dias_trabajados, e.neto), (30, D("400.00")))
+        self.assertEqual(NovedadAsistencia.objects.filter(empleado=self.vendedor).count(), 2)  # se conservan
+
     def test_tope_de_multas_y_faltas_no_toca_faltas_justificadas_ni_anticipos(self):
         self.novedad(0, "AUSENCIA", "NO_JUSTIFICADA")           # 40
         self.novedad(1, "AUSENCIA", "JUSTIFICADA")              # 13,33 (fuera del tope)

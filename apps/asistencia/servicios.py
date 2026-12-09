@@ -179,6 +179,10 @@ def marcar_ausencia(empleado, fecha: date) -> NovedadAsistencia:
 @transaction.atomic
 def marcar_ausencias_del_dia(fecha: date) -> int:
     """Marca ausentes a los empleados activos que debían trabajar ese día y no registraron entrada."""
+    from django.conf import settings
+
+    if not settings.ASISTENCIA_ACTIVA:
+        raise ValidationError("La asistencia está pausada (ASISTENCIA_ACTIVA): no se marcan ausencias.")
     if fecha > timezone.localdate():
         raise ValidationError("No se pueden marcar ausencias de días futuros.")
     con_registro = RegistroAsistencia.objects.filter(fecha=fecha).values_list("empleado_id", flat=True)
@@ -255,6 +259,8 @@ def revisar_salidas_pendientes(ahora: datetime | None = None) -> int:
     """
     from django.conf import settings
 
+    if not settings.ASISTENCIA_ACTIVA:
+        return 0
     ahora = ahora or timezone.now()
     hoy = timezone.localtime(ahora).date()
     desde = hoy - timedelta(days=getattr(settings, "ASISTENCIA_DIAS_REVISION_SALIDA", 7))
