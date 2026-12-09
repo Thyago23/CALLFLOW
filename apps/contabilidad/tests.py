@@ -97,7 +97,7 @@ class RolContadorTests(BaseContabilidad):
 # --------------------------------------------------------------------------- plan de cuentas
 class PlanCuentasTests(BaseContabilidad):
     def test_plan_del_excel_cargado_y_carga_idempotente(self):
-        self.assertEqual(CuentaContable.objects.count(), 117)
+        self.assertEqual(CuentaContable.objects.count(), 107)
         self.assertEqual(servicios.cargar_plan_cuentas(), 0)
         caja = self.c["1.1.01.01"]
         self.assertEqual((caja.nombre, caja.tipo, caja.naturaleza), ("Caja general", "ACTIVO", "DEUDORA"))
@@ -121,6 +121,29 @@ class PlanCuentasTests(BaseContabilidad):
             "naturaleza": "ACREEDORA", "activa": "on"})
         self.assertEqual(r.status_code, 302)
         self.assertNotIn("4.1.01", set(servicios.cuentas_de_movimiento().values_list("codigo", flat=True)))
+
+    def test_sincronizar_plan_con_el_json(self):
+        import io
+        sobrante = CuentaContable.objects.create(codigo="6.1.99", nombre="Sobrante", tipo="GASTO", naturaleza="DEUDORA")
+        CuentaContable.objects.filter(codigo="6.1.03").update(nombre="Nombre viejo")
+        CuentaContable.objects.filter(codigo="6.4.02").delete()
+        salida = io.StringIO()
+        call_command("sincronizar_plan_cuentas", stdout=salida)  # prueba: no guarda
+        self.assertIn("1 nuevas, 1 corregidas, 1 borradas", salida.getvalue())
+        self.assertTrue(CuentaContable.objects.filter(pk=sobrante.pk).exists())
+        call_command("sincronizar_plan_cuentas", "--aplicar", stdout=io.StringIO())
+        self.assertFalse(CuentaContable.objects.filter(pk=sobrante.pk).exists())
+        self.assertEqual(CuentaContable.objects.get(codigo="6.1.03").nombre, "Arriendo de oficina")
+        self.assertEqual(CuentaContable.objects.count(), 107)
+
+    def test_sincronizar_no_borra_una_cuenta_en_uso(self):
+        from django.core.management.base import CommandError
+        usada = CuentaContable.objects.create(codigo="6.1.99", nombre="Usada", tipo="GASTO", naturaleza="DEUDORA")
+        self.c["6.1.99"] = usada
+        self.asiento(lineas=(("6.1.99", "5", "0"), ("1.1.01.01", "0", "5")))
+        with self.assertRaisesMessage(CommandError, "6.1.99 Usada"):
+            call_command("sincronizar_plan_cuentas", "--aplicar")
+        self.assertTrue(CuentaContable.objects.filter(pk=usada.pk).exists())
 
 
 # --------------------------------------------------------------------------- caja y bancos
@@ -290,7 +313,7 @@ class LibroDiarioTests(BaseContabilidad):
 
     def test_balance_por_empresa_con_grupos(self):
         servicios.contabilizar(self.asiento(tipo=Asiento.Tipo.APERTURA, fecha=HOY - timedelta(days=10), lineas=(
-            ("1.1.01.01", "500", "0"), ("1.1.02.01", "1500", "0"), ("3.1.01", "0", "2000"))), self.contadora)
+            ("1.1.01.01", "500", "0"), ("1.1.02.01", "1500", "0"), ("3.1", "0", "2000"))), self.contadora)
         servicios.contabilizar(self.asiento(lineas=(("1.1.02.01", "300", "0"), ("4.1.01.02", "0", "300"))), self.contadora)
         servicios.contabilizar(self.asiento(empresa=self.tyt, lineas=(("1.1.01.01", "9", "0"), ("4.2.02", "0", "9"))),
                                self.contadora)
@@ -304,7 +327,7 @@ class LibroDiarioTests(BaseContabilidad):
         self.assertEqual(por_codigo["1.1.02.01"].saldo_deudor, D("1800"))
         self.assertEqual(por_codigo["1"].debe, D("2300"))  # el grupo suma sus subcuentas
         self.assertEqual(por_codigo["1.1.01"].saldo_deudor, D("500"))
-        self.assertEqual(por_codigo["3.1.01"].saldo_acreedor, D("2000"))
+        self.assertEqual(por_codigo["3.1"].saldo_acreedor, D("2000"))
         self.assertNotIn("4.2.02", por_codigo)  # es de T&T
         # Rango de fechas: sin la apertura.
         _, debe, _ = servicios.balance_comprobacion(self.multivisas, desde=HOY - timedelta(days=1))
@@ -424,6 +447,21 @@ class PantallasTests(BaseContabilidad):
         self.assertEqual(self.client.session[CLAVE_SESION], self.tyt.pk)
         self.assertEqual(self.client.get(reverse("contabilidad:caja_detalle", args=[caja_tyt.pk])).status_code, 200)
         self.assertContains(self.client.get(reverse("contabilidad:cajas")), "Caja T&amp;T")
+
+    def test_solo_el_balance_inicial_admite_fecha_futura(self):
+        manana = HOY + timedelta(days=20)
+        datos = {"fecha": manana.isoformat(), "tipo": "DIARIO", "concepto": "x",
+                 "lineas-TOTAL_FORMS": "2", "lineas-INITIAL_FORMS": "0", "lineas-MIN_NUM_FORMS": "2",
+                 "lineas-MAX_NUM_FORMS": "200",
+                 "lineas-0-cuenta": self.c["1.1.01.01"].pk, "lineas-0-debe": "10",
+                 "lineas-1-cuenta": self.c["3.1"].pk, "lineas-1-haber": "10"}
+        r = self.client.post(reverse("contabilidad:asiento_crear"), datos)
+        self.assertContains(r, "La fecha no puede ser futura")
+        self.assertFalse(Asiento.objects.exists())
+        datos["tipo"] = "APERTURA"
+        self.client.post(reverse("contabilidad:asiento_crear") + "?tipo=APERTURA", datos)
+        apertura = servicios.apertura_de(self.multivisas)
+        self.assertEqual((apertura.fecha, apertura.estado), (manana, "BORRADOR"))
 
     def test_registrar_y_contabilizar_asiento_desde_la_pantalla(self):
         cliente = self.cliente()
@@ -563,9 +601,9 @@ class EstadosFinancierosTests(BaseContabilidad):
     def movimientos_del_mes(self):
         # Apertura: caja 500, bancos 1500 y equipos 1000, contra capital 3000.
         self.contabilizar(("1.1.01.01", "500", "0"), ("1.1.02.01", "1500", "0"), ("1.2.01.01", "1000", "0"),
-                          ("3.1.01", "0", "3000"), fecha=HOY - timedelta(days=40), tipo=Asiento.Tipo.APERTURA)
+                          ("3.1", "0", "3000"), fecha=HOY - timedelta(days=40), tipo=Asiento.Tipo.APERTURA)
         self.contabilizar(("1.1.02.01", "800", "0"), ("4.1.01.02", "0", "800"))      # cobro de trámites
-        self.contabilizar(("5.1.01", "200", "0"), ("1.1.02.01", "0", "200"))         # honorarios externos (costo)
+        self.contabilizar(("5.1.01.01", "200", "0"), ("1.1.02.01", "0", "200"))         # honorarios externos (costo)
         self.contabilizar(("6.1.06", "150", "0"), ("1.1.01.01", "0", "150"))         # arriendo (gasto)
         self.contabilizar(("6.1.11", "50", "0"), ("1.2.02.01", "0", "50"))           # depreciación del mes
         self.contabilizar(("1.1.01.01", "99", "0"), ("4.2.02", "0", "99"), empresa=self.tyt)  # otra empresa
@@ -650,7 +688,7 @@ class BalanceInicialTests(BaseContabilidad):
             (self.CORTE, "1.1.01.01", "CAJA GENERAL ", 0, None, None),
             (self.CORTE, "1.1.01.02", "CAJA CHICA", 67.05, None, "Arqueo"),
             (self.CORTE, "1.1.02.01", "Banco", "1.200,50", None, None),
-            (self.CORTE, "3.1.01", "Capital social", None, 1267.55, None),
+            (self.CORTE, "3.1", "Capital social", None, 1267.55, None),
             (None, None, "TOTAL", 1267.55, 1267.55, None),
         ])
         self.assertTemplateUsed(r, "contabilidad/asiento_form.html")
@@ -659,7 +697,7 @@ class BalanceInicialTests(BaseContabilidad):
         self.assertFalse(Asiento.objects.exists())
         lineas = r.context["lineas"]
         self.assertEqual([f.initial["cuenta"] for f in lineas],
-                         [self.c[c].pk for c in ("1.1.01.02", "1.1.02.01", "3.1.01")])
+                         [self.c[c].pk for c in ("1.1.01.02", "1.1.02.01", "3.1")])
         self.assertEqual(lineas.forms[1].initial["debe"], D("1200.50"))
         self.assertEqual(r.context["form"].initial["fecha"], self.CORTE)
         self.assertContains(r, 'action="/contabilidad/diario/nuevo/?tipo=APERTURA"')
@@ -688,16 +726,16 @@ class BalanceInicialTests(BaseContabilidad):
         r = self.client.post(url, datos)
         self.assertContains(r, "Elija la cuenta de esta línea.")
         self.assertFalse(Asiento.objects.exists())
-        datos["lineas-1-cuenta"] = self.c["3.1.01"].pk
+        datos["lineas-1-cuenta"] = self.c["3.1"].pk
         self.client.post(url, datos)
         apertura = servicios.apertura_de(self.multivisas)
         self.assertEqual((apertura.estado, apertura.fecha, servicios.totales(apertura)),
                          ("CONTABILIZADO", self.CORTE, (D("67.05"), D("67.05"))))
 
     def test_reemplaza_un_borrador_pero_no_una_apertura_contabilizada(self):
-        borrador = self.asiento(tipo="APERTURA", lineas=(("1.1.01.01", "10", "0"), ("3.1.01", "0", "10")))
+        borrador = self.asiento(tipo="APERTURA", lineas=(("1.1.01.01", "10", "0"), ("3.1", "0", "10")))
         r = self.subir([(self.CORTE, "1.1.01.02", "Caja chica", 20, None, None),
-                        (self.CORTE, "3.1.01", "Capital", None, 20, None)])
+                        (self.CORTE, "3.1", "Capital", None, 20, None)])
         self.assertContains(r, f'action="/contabilidad/diario/{borrador.pk}/editar/"')
         self.assertEqual(servicios.totales(borrador), (D("10"), D("10")))  # sin cambios hasta guardar
         servicios.contabilizar(borrador, self.contadora)
@@ -731,7 +769,7 @@ class BalanceInicialTests(BaseContabilidad):
         self.assertNotIn("1.1.01", codigos)  # solo cuentas de movimiento
         fila = 6 + codigos.index("1.1.01.02")
         hoja.cell(fila, 4, 30)
-        hoja.cell(6 + codigos.index("3.1.01"), 5, 30)
+        hoja.cell(6 + codigos.index("3.1"), 5, 30)
         salida = io.BytesIO()
         libro.save(salida)
         r = self.client.post(reverse("contabilidad:balance_inicial_importar"),
