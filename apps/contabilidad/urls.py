@@ -31,6 +31,8 @@ urlpatterns = [
     path("diario/<int:pk>/anular/", views.asiento_anular, name="asiento_anular"),
     path("diario/<int:pk>/borrar/", views.asiento_borrar, name="asiento_borrar"),
     path("saldos-iniciales/", views.saldos_iniciales, name="saldos_iniciales"),
+    path("saldos-iniciales/importar/", views.balance_inicial_importar, name="balance_inicial_importar"),
+    path("saldos-iniciales/plantilla/", views.balance_inicial_plantilla, name="balance_inicial_plantilla"),
     # Balance y mayor
     path("balance/", views.balance, name="balance"),
     path("mayor/", views.mayor_inicio, name="mayor_inicio"),

@@ -1,23 +1,30 @@
 {% extends "base.html" %}
-{% block titulo %}{% if es_apertura %}Saldos iniciales{% elif nuevo %}Nuevo asiento{% else %}Editar asiento{% endif %} · {{ request.empresa }}{% endblock %}
+{% block titulo %}{% if es_apertura %}Balance inicial{% elif nuevo %}Nuevo asiento{% else %}Editar asiento{% endif %} · {{ request.empresa }}{% endblock %}
 {% block contenido %}
 <nav aria-label="Ruta" class="mb-2">
   <ol class="breadcrumb small mb-0">
     <li class="breadcrumb-item"><a href="{% url 'contabilidad:diario' %}">Libro diario</a></li>
-    <li class="breadcrumb-item active" aria-current="page">{% if es_apertura %}Saldos iniciales{% elif nuevo %}Nuevo asiento{% else %}Editar borrador{% endif %}</li>
+    <li class="breadcrumb-item active" aria-current="page">{% if es_apertura %}Balance inicial{% elif nuevo %}Nuevo asiento{% else %}Editar borrador{% endif %}</li>
   </ol>
 </nav>
 <header class="cabecera-formulario">
-  <h1 class="h3 mb-1">{% if es_apertura %}Saldos iniciales (asiento de apertura){% elif nuevo %}Nuevo asiento{% else %}Editar asiento en borrador{% endif %}</h1>
+  <h1 class="h3 mb-1">{% if es_apertura %}Balance inicial (asiento de apertura){% elif nuevo %}Nuevo asiento{% else %}Editar asiento en borrador{% endif %}</h1>
   <p class="text-body-secondary mb-0"><i class="bi bi-building me-1" aria-hidden="true"></i>{{ request.empresa }} ·
     {% if es_apertura %}Lo que tenía cada cuenta a la fecha de corte, con su documento de respaldo. El debe tiene que ser igual al haber (la diferencia va al patrimonio).
     {% else %}Se guarda como borrador hasta que lo contabilice; al contabilizarlo recibe su número y ya no cambia.{% endif %}</p>
 </header>
 
 <div class="contenedor-formulario contenedor-ancho">
+  {% if importado %}
+  <div class="alert alert-info" role="status">
+    <i class="bi bi-file-earmark-excel me-1" aria-hidden="true"></i><strong>Se leyeron {{ importado.lineas|length }} líneas de la hoja «{{ importado.hoja }}».</strong>
+    Todavía no se guardó nada: revise las líneas y luego guarde el borrador o contabilice.
+    {% if importado.avisos %}<ul class="mb-0 mt-2 small">{% for a in importado.avisos %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}
+  </div>
+  {% endif %}
   {% for error in form.non_field_errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
   {% for error in lineas.non_form_errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
-  <form method="post" novalidate class="card formulario" id="form-asiento">
+  <form method="post" novalidate class="card formulario" id="form-asiento"{% if accion_url %} action="{{ accion_url }}"{% endif %}>
     {% csrf_token %}
     <section class="formulario-seccion">
       <div class="formulario-seccion-info">
@@ -47,7 +54,7 @@
           </tr></thead>
           <tbody id="lineas">
           {% for f in lineas %}
-            <tr class="linea">
+            <tr class="linea{% if importado and not f.initial.cuenta %} table-warning{% endif %}">
               <td>{{ f.cuenta }}{% for e in f.cuenta.errors %}<div class="small text-danger">{{ e }}</div>{% endfor %}</td>
               <td>{{ f.detalle }}</td>
               <td>{{ f.tercero }}</td>

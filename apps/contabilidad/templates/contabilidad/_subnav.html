@@ -43,7 +43,7 @@
     <a class="nav-link dropdown-toggle {% if seccion == 'plan' or seccion == 'saldos' or seccion == 'activos' %}active{% endif %}" href="#" role="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-gear me-1" aria-hidden="true"></i>Configuración</a>
     <ul class="dropdown-menu dropdown-menu-end">
       <li><a class="dropdown-item {% if seccion == 'plan' %}active{% endif %}" href="{% url 'contabilidad:plan_cuentas' %}"><i class="bi bi-list-ol me-2" aria-hidden="true"></i>Plan de cuentas</a></li>
-      <li><a class="dropdown-item {% if seccion == 'saldos' %}active{% endif %}" href="{% url 'contabilidad:saldos_iniciales' %}"><i class="bi bi-flag me-2" aria-hidden="true"></i>Saldos iniciales</a></li>
+      <li><a class="dropdown-item {% if seccion == 'saldos' %}active{% endif %}" href="{% url 'contabilidad:saldos_iniciales' %}"><i class="bi bi-flag me-2" aria-hidden="true"></i>Balance inicial</a></li>
       <li><a class="dropdown-item {% if seccion == 'activos' %}active{% endif %}" href="{% url 'contabilidad:activos' %}"><i class="bi bi-box me-2" aria-hidden="true"></i>Activos fijos</a></li>
     </ul>
   </li>

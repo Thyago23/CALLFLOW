@@ -41,7 +41,7 @@
     <tr class="{% if m.anulado %}text-body-secondary text-decoration-line-through{% endif %}">
       <td class="text-nowrap">{{ m.fecha|date:"d/m/Y" }}</td>
       <td><span class="fw-semibold">{{ m.concepto }}</span>
-        <div class="small text-body-secondary">{{ m.get_tipo_display }}{% if m.referencia %} · Ref. {{ m.referencia }}{% endif %}{% if m.soporte %} · <a href="{% url 'contabilidad:movimiento_soporte' m.pk %}" target="_blank" rel="noopener">soporte</a>{% endif %}</div>
+        <div class="small text-body-secondary">{{ m.get_tipo_display }}{% if m.referencia %} · Ref. {{ m.referencia }}{% endif %}{% if m.soporte %} · <a href="{% url 'contabilidad:movimiento_soporte' m.pk %}" target="_blank" rel="noopener">soporte</a>{% endif %}{% if m.asiento_id %} · <a href="{% url 'contabilidad:asiento_detalle' m.asiento_id %}" title="Ver el asiento en el libro diario">asiento N.º {{ m.asiento.numero }}</a>{% else %} · <span title="Registrado antes de conectar caja y bancos con el libro diario">sin asiento</span>{% endif %}</div>
         {% if m.anulado %}<div class="small">Anulado: {{ m.motivo_anulacion }}</div>{% endif %}</td>
       <td class="d-none d-lg-table-cell small">{% if m.cliente %}<a href="{% url 'crm:cliente_detalle' m.cliente_id %}">{{ m.cliente.nombres }}</a>{% elif m.proveedor %}<a href="{% url 'crm:proveedor_detalle' m.proveedor_id %}">{{ m.proveedor.nombre }}</a>{% else %}{{ m.tercero }}{% endif %}</td>
       <td class="text-end text-success-emphasis text-nowrap">{% if m.entra %}$ {{ m.valor|dinero }}{% endif %}</td>

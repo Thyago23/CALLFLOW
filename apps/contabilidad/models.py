@@ -332,6 +332,7 @@ class MovimientoFinanciero(ModeloBase):
     """
     Un ingreso, depósito, transferencia o egreso de una caja o banco (hoja CAJA_BANCOS).
     No se edita ni se borra: se anula con motivo. Lo único que cambia después es la conciliación.
+    Al registrarlo se contabiliza su asiento en el libro diario (caja o banco contra la contrapartida), en la misma empresa.
     """
 
     class Tipo(models.TextChoices):
@@ -362,6 +363,9 @@ class MovimientoFinanciero(ModeloBase):
     # Traspaso entre cuentas propias: se guarda primero la entrada y la salida apunta a ella.
     traspaso = models.OneToOneField("self", on_delete=models.PROTECT, null=True, blank=True, related_name="traspaso_origen",
                                     help_text="La entrada en la otra cuenta (solo en la salida de un traspaso).")
+    # Asiento del libro diario que generó el movimiento (en un traspaso, los dos lados comparten el mismo).
+    asiento = models.ForeignKey("Asiento", on_delete=models.PROTECT, null=True, blank=True, related_name="movimientos",
+                                editable=False)
     conciliado = models.BooleanField(default=False)
     conciliado_en = models.DateField("conciliado el", null=True, blank=True)
     soporte = models.FileField(upload_to=ruta_soporte, max_length=255, blank=True, default="")

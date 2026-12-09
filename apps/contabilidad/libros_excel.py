@@ -210,3 +210,41 @@ def generar_mayor(empresa, tarjetas, *, desde: date | None, hasta: date | None) 
         r += 3
 
     return _guardar(libro, hoja, {"A": 18, "B": 13, "C": 46, "D": 14, "E": 14, "F": 15})
+
+
+# --------------------------------------------------------------------------- plantilla del balance inicial
+ENCABEZADOS_BALANCE_INICIAL = ("Fecha corte", "Código cuenta", "Cuenta", "Debe", "Haber", "Documento soporte",
+                               "Observaciones")
+
+
+def plantilla_balance_inicial(empresa, cuentas, fecha: date) -> bytes:
+    """Hoja «SALDOS_INICIALES» con todas las cuentas de movimiento: se llena el debe o el haber y se sube."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Border, Font, Side
+
+    libro = Workbook()
+    hoja = libro.active
+    hoja.title = "SALDOS_INICIALES"
+    fino = Side(style="thin", color=LINEA)
+    borde = Border(left=fino, right=fino, top=fino, bottom=fino)
+    _titulo(hoja, empresa, "BALANCE INICIAL (SALDOS INICIALES)", f"saldos al {fecha:%d/%m/%Y}", columnas=7)
+    hoja.cell(4, 1, "Activo al debe; pasivo y patrimonio al haber. El debe tiene que ser igual al haber. "
+                    "Las filas en cero no se importan.").font = Font(italic=True, color="595959")
+    encabezado = 5
+    _encabezado(hoja, encabezado, ENCABEZADOS_BALANCE_INICIAL)
+    r = encabezado + 1
+    for cuenta in cuentas:
+        for col, valor in enumerate((fecha, cuenta.codigo, cuenta.nombre, None, None, None, None), start=1):
+            celda = hoja.cell(r, col, valor)
+            celda.border = borde
+            if col == 1:
+                celda.number_format = "dd/mm/yyyy"
+            elif col in (4, 5):
+                celda.number_format = DINERO
+        r += 1
+    hoja.cell(r, 3, "TOTAL")
+    hoja.cell(r, 4, f"=SUM(D{encabezado + 1}:D{r - 1})")
+    hoja.cell(r, 5, f"=SUM(E{encabezado + 1}:E{r - 1})")
+    _fila_total(hoja, r, 7, (4, 5))
+    hoja.freeze_panes = f"A{encabezado + 1}"
+    return _guardar(libro, hoja, {"A": 12, "B": 14, "C": 44, "D": 14, "E": 14, "F": 22, "G": 30})

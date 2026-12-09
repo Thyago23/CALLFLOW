@@ -7,13 +7,13 @@
 {% if not r.apertura %}
 <div class="alert alert-info d-flex gap-2 align-items-start" role="status">
   <i class="bi bi-flag fs-5" aria-hidden="true"></i>
-  <div><strong>{{ request.empresa }} todavía no tiene saldos iniciales.</strong>
-    Regístrelos como asiento de apertura a la fecha de corte para que el balance cuadre desde el inicio.
-    {% if perms.contabilidad.add_asiento %}<a class="alert-link ms-1" href="{% url 'contabilidad:asiento_crear' %}?tipo=APERTURA">Registrar saldos iniciales</a>{% endif %}
+  <div><strong>{{ request.empresa }} todavía no tiene balance inicial.</strong>
+    Súbalo desde Excel o regístrelo a mano como asiento de apertura a la fecha de corte, para que el balance cuadre desde el inicio.
+    {% if perms.contabilidad.add_asiento %}<a class="alert-link ms-1" href="{% url 'contabilidad:saldos_iniciales' %}">Registrar balance inicial</a>{% endif %}
   </div>
 </div>
 {% elif r.apertura.es_borrador %}
-<div class="alert alert-warning" role="status"><i class="bi bi-flag me-1" aria-hidden="true"></i>El asiento de apertura está en borrador.
+<div class="alert alert-warning" role="status"><i class="bi bi-flag me-1" aria-hidden="true"></i>El balance inicial (asiento de apertura) está en borrador.
   <a class="alert-link" href="{% url 'contabilidad:asiento_detalle' r.apertura.pk %}">Revisarlo y contabilizarlo</a>.</div>
 {% endif %}
 
