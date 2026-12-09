@@ -32,6 +32,12 @@
   </div></div></div>
 </div>
 
+{% if not asistencia_activa %}
+<div class="alert alert-info small" role="alert">
+  La asistencia está en pausa: los roles no descuentan atrasos ni faltas. Las multas manuales y los anticipos sí se descuentan.
+</div>
+{% endif %}
+
 {% if nomina.pendientes or nomina.sin_sueldo or nomina.visto_bueno %}
 <div class="alert alert-warning small" role="alert">
   <ul class="mb-0 ps-3">

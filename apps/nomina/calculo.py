@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
+from django.conf import settings
 from django.db.models import Q, Sum
 
 CENTAVO = Decimal("0.01")
@@ -280,7 +281,9 @@ def estimar_mes(empleado, anio: int, mes: int) -> Estimacion:
     )
 
     Tipo, Estado = NovedadAsistencia.Tipo, NovedadAsistencia.Estado
-    novedades = NovedadAsistencia.objects.filter(empleado=empleado, fecha__range=(inicio, fin)).order_by("fecha")
+    # Con la asistencia pausada no se cobran atrasos ni faltas (las novedades se conservan).
+    novedades = (NovedadAsistencia.objects.filter(empleado=empleado, fecha__range=(inicio, fin)).order_by("fecha")
+                 if settings.ASISTENCIA_ACTIVA else NovedadAsistencia.objects.none())
 
     # Faltas
     pct_falta = Decimal(str(reglas.get("falta_no_justificada_porcentaje", "10")))
@@ -353,7 +356,7 @@ def estimar_mes(empleado, anio: int, mes: int) -> Estimacion:
     ultimo_tramo = max((t["hasta_minutos"] for t in reglas.get("atraso_multas", [])), default=10)
     por_atraso = NovedadAsistencia.objects.filter(
         empleado=empleado, tipo=Tipo.ATRASO, fecha__range=(desde_ventana, fin), minutos__gt=ultimo_tramo,
-    ).exclude(estado=Estado.JUSTIFICADA).count()
+    ).exclude(estado=Estado.JUSTIFICADA).count() if settings.ASISTENCIA_ACTIVA else 0
     manuales = ObservacionEmpleado.objects.filter(
         empleado=empleado, tipo=ObservacionEmpleado.Tipo.LLAMADO_ATENCION, creado_en__date__range=(desde_ventana, fin),
     ).count()
