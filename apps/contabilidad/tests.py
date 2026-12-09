@@ -43,8 +43,11 @@ class BaseContabilidad(TestCase):
             cuenta_contable=self.c[cuenta], saldo_inicial=saldo, fecha_saldo_inicial=fecha or HOY - timedelta(days=30))
 
     def mov(self, cuenta, tipo, valor, **extra):
+        """Contrapartida por defecto: un ingreso por servicios si entra, servicios básicos si sale."""
+        contrapartida = extra.pop("contrapartida", "4.1.01.02" if tipo in MovimientoFinanciero.ENTRADAS else "6.1.07")
         return servicios.registrar_movimiento(self.contadora, cuenta=cuenta, fecha=extra.pop("fecha", HOY), tipo=tipo,
-                                              concepto=extra.pop("concepto", "Prueba"), valor=D(valor), **extra)
+                                              concepto=extra.pop("concepto", "Prueba"), valor=D(valor),
+                                              contrapartida=self.c[contrapartida], **extra)
 
     def asiento(self, empresa=None, lineas=(("1.1.01.01", "50", "0"), ("4.1.01.02", "0", "50")), **extra):
         a = Asiento(empresa=empresa or self.multivisas, fecha=extra.pop("fecha", HOY), concepto="Cobro de trámite", **extra)
@@ -504,6 +507,7 @@ class PantallasTests(BaseContabilidad):
         with tempfile.TemporaryDirectory() as carpeta, self.settings(MEDIA_ROOT=carpeta):
             r = self.client.post(reverse("contabilidad:movimiento_crear"), {
                 "cuenta": caja.pk, "tipo": Tipo.INGRESO, "fecha": HOY.isoformat(), "valor": "40", "concepto": "Abono visa",
+                "contrapartida": self.c["4.1.01.02"].pk,
                 "soporte": SimpleUploadedFile("recibo.pdf", b"%PDF-1.4 prueba", content_type="application/pdf")})
             self.assertRedirects(r, reverse("contabilidad:caja_detalle", args=[caja.pk]))
             m = caja.movimientos.get()
@@ -613,3 +617,211 @@ class EstadosFinancierosTests(BaseContabilidad):
         self.client.force_login(self.vendedor)
         for nombre in ("contabilidad:estado_resultados", "contabilidad:estado_situacion", "contabilidad:mayor_inicio"):
             self.assertEqual(self.client.get(reverse(nombre)).status_code, 403, nombre)
+
+
+# --------------------------------------------------------------------------- balance inicial desde Excel
+class BalanceInicialTests(BaseContabilidad):
+    CORTE = HOY - timedelta(days=10)
+
+    def setUp(self):
+        self.client.force_login(self.contadora)
+
+    def excel(self, filas, hoja="SALDOS_INICIALES", nombre="saldos.xlsx"):
+        import io
+
+        import openpyxl
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        libro = openpyxl.Workbook()
+        h = libro.active
+        h.title = hoja
+        h.append(["SALDOS INICIALES"])
+        h.append(["Fecha corte", "Código cuenta", "Cuenta", "Debe", "Haber", "Observaciones"])
+        for fila in filas:
+            h.append(fila)
+        salida = io.BytesIO()
+        libro.save(salida)
+        return SimpleUploadedFile(nombre, salida.getvalue())
+
+    def subir(self, filas, **extra):
+        return self.client.post(reverse("contabilidad:balance_inicial_importar"), {"archivo": self.excel(filas, **extra)})
+
+    def test_lee_la_hoja_saldos_iniciales_y_no_guarda_nada(self):
+        r = self.subir([
+            (self.CORTE, "1.1.01.01", "CAJA GENERAL ", 0, None, None),
+            (self.CORTE, "1.1.01.02", "CAJA CHICA", 67.05, None, "Arqueo"),
+            (self.CORTE, "1.1.02.01", "Banco", "1.200,50", None, None),
+            (self.CORTE, "3.1.01", "Capital social", None, 1267.55, None),
+            (None, None, "TOTAL", 1267.55, 1267.55, None),
+        ])
+        self.assertTemplateUsed(r, "contabilidad/asiento_form.html")
+        self.assertContains(r, "Se leyeron 3 líneas")
+        self.assertContains(r, "Se omitieron 1 filas en cero")
+        self.assertFalse(Asiento.objects.exists())
+        lineas = r.context["lineas"]
+        self.assertEqual([f.initial["cuenta"] for f in lineas],
+                         [self.c[c].pk for c in ("1.1.01.02", "1.1.02.01", "3.1.01")])
+        self.assertEqual(lineas.forms[1].initial["debe"], D("1200.50"))
+        self.assertEqual(r.context["form"].initial["fecha"], self.CORTE)
+        self.assertContains(r, 'action="/contabilidad/diario/nuevo/?tipo=APERTURA"')
+
+    def test_avisa_cuentas_que_no_encuentra_y_el_descuadre(self):
+        r = self.subir([(self.CORTE, "1.02", "BANCO ", 50, None, None),
+                        (self.CORTE, "1.1.01", "Caja", 10, None, None),
+                        (self.CORTE, "9.9.9", "Caja chica", 5, None, None)])
+        avisos = " ".join(r.context["importado"].avisos)
+        self.assertIn("«1.02 BANCO»: no está en el plan", avisos)
+        self.assertIn("1.1.01 es una cuenta de grupo", avisos)
+        self.assertIn("se tomó «1.1.01.02", avisos)  # por el nombre
+        self.assertIn("se agregó una línea de $65.00 al haber", avisos)
+        ultima = r.context["lineas"].forms[-1].initial
+        self.assertEqual((ultima["cuenta"], ultima["haber"]), (None, D("65.00")))
+
+    def test_guardar_lo_revisado_crea_la_apertura(self):
+        datos = {"fecha": self.CORTE.isoformat(), "tipo": "APERTURA", "concepto": "Balance inicial",
+                 "lineas-TOTAL_FORMS": "3", "lineas-INITIAL_FORMS": "3", "lineas-MIN_NUM_FORMS": "2",
+                 "lineas-MAX_NUM_FORMS": "200",
+                 "lineas-0-cuenta": self.c["1.1.01.02"].pk, "lineas-0-debe": "67.05",
+                 "lineas-1-cuenta": "", "lineas-1-haber": "67.05",
+                 "lineas-2-cuenta": "", "lineas-2-debe": "", "lineas-2-haber": "",  # línea vaciada: se ignora
+                 "accion": "contabilizar"}
+        url = reverse("contabilidad:asiento_crear") + "?tipo=APERTURA"
+        r = self.client.post(url, datos)
+        self.assertContains(r, "Elija la cuenta de esta línea.")
+        self.assertFalse(Asiento.objects.exists())
+        datos["lineas-1-cuenta"] = self.c["3.1.01"].pk
+        self.client.post(url, datos)
+        apertura = servicios.apertura_de(self.multivisas)
+        self.assertEqual((apertura.estado, apertura.fecha, servicios.totales(apertura)),
+                         ("CONTABILIZADO", self.CORTE, (D("67.05"), D("67.05"))))
+
+    def test_reemplaza_un_borrador_pero_no_una_apertura_contabilizada(self):
+        borrador = self.asiento(tipo="APERTURA", lineas=(("1.1.01.01", "10", "0"), ("3.1.01", "0", "10")))
+        r = self.subir([(self.CORTE, "1.1.01.02", "Caja chica", 20, None, None),
+                        (self.CORTE, "3.1.01", "Capital", None, 20, None)])
+        self.assertContains(r, f'action="/contabilidad/diario/{borrador.pk}/editar/"')
+        self.assertEqual(servicios.totales(borrador), (D("10"), D("10")))  # sin cambios hasta guardar
+        servicios.contabilizar(borrador, self.contadora)
+        r = self.subir([(self.CORTE, "1.1.01.02", "Caja chica", 20, None, None)])
+        self.assertRedirects(r, reverse("contabilidad:asiento_detalle", args=[borrador.pk]))
+
+    def test_archivos_que_no_sirven(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        r = self.client.post(reverse("contabilidad:balance_inicial_importar"),
+                             {"archivo": SimpleUploadedFile("saldos.csv", b"a;b")}, follow=True)
+        self.assertContains(r, "formato Excel")
+        r = self.client.post(reverse("contabilidad:balance_inicial_importar"),
+                             {"archivo": SimpleUploadedFile("saldos.xlsx", b"no es excel")}, follow=True)
+        self.assertContains(r, "No se pudo abrir el Excel")
+        r = self.client.post(reverse("contabilidad:balance_inicial_importar"),
+                             {"archivo": self.excel([(self.CORTE, "1.1.01.01", "Caja", 0, 0, None)])}, follow=True)
+        self.assertContains(r, "no tiene saldos")
+        self.client.force_login(self.vendedor)
+        self.assertEqual(self.subir([]).status_code, 403)
+
+    def test_plantilla_con_el_plan_de_cuentas_se_puede_volver_a_subir(self):
+        import io
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from openpyxl import load_workbook
+        r = self.client.get(reverse("contabilidad:balance_inicial_plantilla") + f"?fecha={self.CORTE:%Y-%m-%d}")
+        libro = load_workbook(io.BytesIO(r.content))
+        hoja = libro["SALDOS_INICIALES"]
+        codigos = [hoja.cell(f, 2).value for f in range(6, hoja.max_row)]
+        self.assertIn("1.1.01.02", codigos)
+        self.assertNotIn("1.1.01", codigos)  # solo cuentas de movimiento
+        fila = 6 + codigos.index("1.1.01.02")
+        hoja.cell(fila, 4, 30)
+        hoja.cell(6 + codigos.index("3.1.01"), 5, 30)
+        salida = io.BytesIO()
+        libro.save(salida)
+        r = self.client.post(reverse("contabilidad:balance_inicial_importar"),
+                             {"archivo": SimpleUploadedFile("plantilla.xlsx", salida.getvalue())})
+        self.assertContains(r, "Se leyeron 2 líneas")
+        self.assertEqual(r.context["form"].initial["fecha"], self.CORTE)
+
+    def test_pantalla_de_balance_inicial(self):
+        r = self.client.get(reverse("contabilidad:saldos_iniciales"))
+        for texto in ("todavía no tiene balance inicial", "Subir desde Excel", "Descargar plantilla", "Registrarlo a mano"):
+            self.assertContains(r, texto)
+
+
+# --------------------------------------------------------------------------- caja y bancos → libro diario
+class ConexionDiarioTests(BaseContabilidad):
+    def banco(self, empresa=None):
+        return self.caja(empresa=empresa, saldo=D("0"), nombre="Pichincha", tipo=CuentaFinanciera.Tipo.CORRIENTE)
+
+    def test_ingreso_y_egreso_contabilizan_su_asiento(self):
+        caja = self.caja()
+        cliente = self.cliente()
+        ingreso = self.mov(caja, Tipo.INGRESO, "50", cliente=cliente, referencia="REC-1", concepto="Abono visa")
+        a = ingreso.asiento
+        self.assertEqual((a.estado, a.numero, a.empresa, a.fecha, a.documento, a.concepto),
+                         ("CONTABILIZADO", 1, self.multivisas, HOY, "REC-1", "Abono visa"))
+        self.assertEqual([(l.cuenta.codigo, l.debe, l.haber, l.cliente) for l in a.lineas.all()],
+                         [("1.1.01.01", D("50"), D("0"), None), ("4.1.01.02", D("0"), D("50"), cliente)])
+        egreso = self.mov(caja, Tipo.EGRESO, "20", contrapartida="6.1.07")
+        self.assertEqual([(l.cuenta.codigo, l.debe, l.haber) for l in egreso.asiento.lineas.all()],
+                         [("6.1.07", D("20"), D("0")), ("1.1.01.01", D("0"), D("20"))])
+        # Todo lo demás se llena solo: mayor, balance y estado de resultados.
+        _, _, final = servicios.libro_mayor(self.multivisas, self.c["1.1.01.01"])
+        self.assertEqual(final, D("30"))
+        resultados = servicios.estado_resultados(self.multivisas)
+        self.assertEqual(resultados["resultado"], D("30"))
+
+    def test_multivisas_y_tyt_no_se_mezclan(self):
+        m = self.mov(self.caja(), Tipo.INGRESO, "70")
+        t = self.mov(self.caja(empresa=self.tyt), Tipo.INGRESO, "5")
+        self.assertEqual((m.asiento.empresa, m.asiento.numero), (self.multivisas, 1))
+        self.assertEqual((t.asiento.empresa, t.asiento.numero), (self.tyt, 1))  # numeración propia
+        _, debe_mv, _ = servicios.balance_comprobacion(self.multivisas)
+        _, debe_tyt, _ = servicios.balance_comprobacion(self.tyt)
+        self.assertEqual((debe_mv, debe_tyt), (D("70"), D("5")))
+        with self.assertRaisesMessage(ValidationError, "otra empresa"):
+            self.mov(self.caja(nombre="Caja 2"), Tipo.INGRESO, "1", cliente=self.cliente(empresa=self.tyt))
+        self.assertEqual(Asiento.objects.filter(empresa=self.multivisas).count(), 1)  # no quedó nada a medias
+
+    def test_traspaso_es_un_solo_asiento(self):
+        caja, banco = self.caja(), self.banco()
+        salida = servicios.registrar_traspaso(self.contadora, origen=caja, destino=banco, fecha=HOY, valor=D("80"),
+                                              concepto="Depósito de la caja", referencia="P-1")
+        self.assertEqual(salida.asiento_id, salida.traspaso.asiento_id)
+        self.assertEqual([(l.cuenta.codigo, l.debe, l.haber) for l in salida.asiento.lineas.all()],
+                         [("1.1.02.01", D("80"), D("0")), ("1.1.01.01", D("0"), D("80"))])
+        servicios.anular_movimiento(self.contadora, salida, "Papeleta equivocada")
+        self.assertEqual(Asiento.objects.get(pk=salida.asiento_id).estado, "ANULADO")
+
+    def test_anular_el_movimiento_anula_su_asiento_y_no_al_reves(self):
+        m = self.mov(self.caja(), Tipo.INGRESO, "50")
+        with self.assertRaisesMessage(ValidationError, "anule el movimiento"):
+            servicios.anular_asiento(m.asiento, self.contadora, "x")
+        servicios.anular_movimiento(self.contadora, m, "Duplicado")
+        m.asiento.refresh_from_db()
+        self.assertEqual((m.asiento.estado, m.asiento.motivo_anulacion),
+                         ("ANULADO", "Movimiento de caja/bancos anulado: Duplicado"))
+        self.assertEqual(servicios.balance_comprobacion(self.multivisas)[1], D("0"))
+
+    def test_si_el_movimiento_falla_no_queda_asiento(self):
+        caja = self.caja(saldo=D("10"), fecha=HOY - timedelta(days=5))
+        with self.assertRaises(ValidationError):
+            self.mov(caja, Tipo.INGRESO, "5", fecha=HOY - timedelta(days=6))  # antes del saldo inicial: lo frena la base
+        with self.assertRaisesMessage(ValidationError, "misma cuenta"):
+            self.mov(caja, Tipo.INGRESO, "5", contrapartida="1.1.01.01")
+        with self.assertRaisesMessage(ValidationError, "no admite movimientos"):
+            self.mov(caja, Tipo.INGRESO, "5", contrapartida="4.1.01")
+        self.assertFalse(Asiento.objects.exists())
+
+    def test_desde_la_pantalla(self):
+        self.client.force_login(self.contadora)
+        caja = self.caja()
+        datos = {"cuenta": caja.pk, "tipo": Tipo.EGRESO, "fecha": HOY.isoformat(), "valor": "12", "concepto": "Luz"}
+        r = self.client.post(reverse("contabilidad:movimiento_crear"), datos)
+        self.assertContains(r, "Contrapartida")
+        self.assertFalse(caja.movimientos.exists())
+        datos["contrapartida"] = self.c["6.1.07"].pk
+        r = self.client.post(reverse("contabilidad:movimiento_crear"), datos, follow=True)
+        m = caja.movimientos.get()
+        self.assertContains(r, f"Asiento N.º {m.asiento.numero} contabilizado")
+        self.assertContains(r, f"asiento N.º {m.asiento.numero}")
+        r = self.client.get(reverse("contabilidad:asiento_detalle", args=[m.asiento_id]))
+        self.assertContains(r, "Generado automáticamente desde Caja y bancos")
+        self.assertContains(r, "anule el movimiento en Caja y bancos")

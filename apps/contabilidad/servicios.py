@@ -145,18 +145,52 @@ def _validar_fecha(fecha: date):
         raise ValidationError({"fecha": "La fecha no puede ser futura."})
 
 
+def _asiento_automatico(usuario, *, empresa: Empresa, fecha: date, concepto: str, documento: str, observaciones: str,
+                        lineas: list[dict]) -> Asiento:
+    """Asiento que nace de caja y bancos: se guarda y se contabiliza de una vez, en la empresa de la caja o banco."""
+    asiento = Asiento(empresa=empresa, fecha=fecha, tipo=Asiento.Tipo.DIARIO, concepto=concepto[:255],
+                      documento=documento[:80], observaciones=observaciones[:255])
+    guardar_borrador(asiento, lineas, usuario)
+    return contabilizar(asiento, usuario)
+
+
+def _validar_contrapartida(contrapartida: CuentaContable | None, cuenta: CuentaFinanciera):
+    if contrapartida is None:
+        raise ValidationError({"contrapartida": "Elija la contrapartida: la cuenta del libro diario contra la que va el movimiento."})
+    if not cuentas_de_movimiento().filter(pk=contrapartida.pk).exists():
+        raise ValidationError({"contrapartida": f"{contrapartida} no admite movimientos (es de grupo o está inactiva)."})
+    if contrapartida.pk == cuenta.cuenta_contable_id:
+        raise ValidationError({"contrapartida": f"La contrapartida no puede ser la misma cuenta de {cuenta.nombre}."})
+
+
 @transaction.atomic
 def registrar_movimiento(usuario, *, cuenta: CuentaFinanciera, fecha: date, tipo: str, concepto: str, valor: Decimal,
-                         cliente=None, proveedor=None, tercero: str = "", referencia: str = "", observaciones: str = "",
-                         soporte=None, soporte_mime: str = "") -> MovimientoFinanciero:
+                         contrapartida: CuentaContable | None, cliente=None, proveedor=None, tercero: str = "",
+                         referencia: str = "", observaciones: str = "", soporte=None,
+                         soporte_mime: str = "") -> MovimientoFinanciero:
+    """Registra el movimiento y contabiliza su asiento: lo que entra va al debe de la caja o banco, lo que sale al haber."""
     if tipo in MovimientoFinanciero.TRASPASOS:
         raise ValidationError({"tipo": "Los traspasos entre cuentas propias se registran con «Traspaso»."})
     _validar_fecha(fecha)
+    _validar_contrapartida(contrapartida, cuenta)
+    for tercero_registrado in (cliente, proveedor):
+        if tercero_registrado is not None and tercero_registrado.empresa_id != cuenta.empresa_id:
+            raise ValidationError(f"{tercero_registrado} es de otra empresa: las cuentas de T&T y Multivisas no se mezclan.")
     if cuenta.es_caja and tipo in MovimientoFinanciero.SALIDAS and valor > saldo(cuenta):
         raise ValidationError({"valor": f"Saldo insuficiente: {cuenta.nombre} tiene ${saldo(cuenta):,.2f}."})
+    tercero = "" if (cliente or proveedor) else tercero.strip()
+    entra = tipo in MovimientoFinanciero.ENTRADAS
+    detalle = f"{dict(MovimientoFinanciero.Tipo.choices)[tipo]} · {cuenta.nombre}"
+    caja = {"cuenta": cuenta.cuenta_contable, "detalle": detalle[:255],
+            "debe": valor if entra else CERO, "haber": CERO if entra else valor}
+    otra = {"cuenta": contrapartida, "detalle": concepto.strip()[:255], "cliente": cliente, "proveedor": proveedor,
+            "tercero": tercero[:150], "debe": CERO if entra else valor, "haber": valor if entra else CERO}
+    asiento = _asiento_automatico(usuario, empresa=cuenta.empresa, fecha=fecha, concepto=concepto.strip(),
+                                  documento=referencia.strip(), observaciones=observaciones.strip(),
+                                  lineas=[caja, otra] if entra else [otra, caja])
     movimiento = MovimientoFinanciero(
         cuenta=cuenta, fecha=fecha, tipo=tipo, concepto=concepto.strip(), valor=valor, cliente=cliente, proveedor=proveedor,
-        tercero="" if (cliente or proveedor) else tercero.strip(), referencia=referencia.strip(),
+        tercero=tercero, referencia=referencia.strip(), asiento=asiento,
         observaciones=observaciones.strip(), registrado_por=usuario, soporte_mime=soporte_mime if soporte else "")
     if soporte:
         movimiento.soporte = soporte
@@ -174,8 +208,12 @@ def registrar_traspaso(usuario, *, origen: CuentaFinanciera, destino: CuentaFina
     _validar_fecha(fecha)
     if origen.es_caja and valor > saldo(origen):
         raise ValidationError({"valor": f"Saldo insuficiente: {origen.nombre} tiene ${saldo(origen):,.2f}."})
+    asiento = _asiento_automatico(usuario, empresa=origen.empresa, fecha=fecha, concepto=concepto.strip(),
+                                  documento=referencia.strip(), observaciones="", lineas=[
+        {"cuenta": destino.cuenta_contable, "detalle": f"Entra a {destino.nombre}"[:255], "debe": valor, "haber": CERO},
+        {"cuenta": origen.cuenta_contable, "detalle": f"Sale de {origen.nombre}"[:255], "debe": CERO, "haber": valor}])
     comun = {"fecha": fecha, "valor": valor, "concepto": concepto.strip(), "referencia": referencia.strip(),
-             "registrado_por": usuario}
+             "registrado_por": usuario, "asiento": asiento}
     entrada = _guardar(MovimientoFinanciero(cuenta=destino, tipo=MovimientoFinanciero.Tipo.TRASPASO_ENTRADA,
                                             tercero=f"Desde {origen.nombre}"[:150], **comun))
     return _guardar(MovimientoFinanciero(cuenta=origen, tipo=MovimientoFinanciero.Tipo.TRASPASO_SALIDA,
@@ -204,6 +242,11 @@ def anular_movimiento(usuario, movimiento: MovimientoFinanciero, motivo: str) ->
             # Primero la salida: si se anula la entrada antes, la caja podría verse en negativo un instante.
             for m in sorted([movimiento] + ([par] if par else []), key=lambda m: m.entra):
                 _anular_uno(m, usuario, motivo)
+            # Su asiento sale también del libro diario (en un traspaso es uno solo para los dos lados).
+            if movimiento.asiento_id:
+                asiento = Asiento.objects.get(pk=movimiento.asiento_id)
+                if asiento.estado == Asiento.Estado.CONTABILIZADO:
+                    _anular(asiento, usuario, f"Movimiento de caja/bancos anulado: {motivo}"[:255])
     except DatabaseError as error:
         movimiento.refresh_from_db()
         raise ValidationError(mensaje_bd(error)) from error
@@ -227,7 +270,7 @@ class FilaEstado:
 def estado_de_cuenta(cuenta: CuentaFinanciera, desde: date | None = None, hasta: date | None = None):
     """Movimientos de la cuenta con el saldo acumulado (como la columna «Saldo» del Excel)."""
     anterior = saldo(cuenta, al=desde - timedelta(days=1)) if desde else cuenta.saldo_inicial
-    qs = cuenta.movimientos.select_related("cliente", "proveedor", "registrado_por").order_by("fecha", "pk")
+    qs = cuenta.movimientos.select_related("cliente", "proveedor", "registrado_por", "asiento").order_by("fecha", "pk")
     if desde:
         qs = qs.filter(fecha__gte=desde)
     if hasta:
@@ -293,6 +336,12 @@ def anular_asiento(asiento: Asiento, usuario, motivo: str) -> Asiento:
         raise ValidationError("Indique el motivo de la anulación.")
     if asiento.estado != Asiento.Estado.CONTABILIZADO:
         raise ValidationError("Solo se anulan asientos contabilizados (un borrador se borra).")
+    if asiento.movimientos.exists():
+        raise ValidationError("Este asiento lo generó un movimiento de caja y bancos: anule el movimiento y se anula solo.")
+    return _anular(asiento, usuario, motivo)
+
+
+def _anular(asiento: Asiento, usuario, motivo: str) -> Asiento:
     asiento.estado, asiento.motivo_anulacion, asiento.anulado_por, asiento.anulado_en = (
         Asiento.Estado.ANULADO, motivo, usuario, timezone.now())
     return _guardar(asiento)

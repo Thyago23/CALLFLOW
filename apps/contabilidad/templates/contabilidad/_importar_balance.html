@@ -1,0 +1,16 @@
+{# Subir el Excel del balance inicial. `reemplaza`: ya hay un borrador de apertura y sus líneas se cambian por las del Excel. #}
+<div class="card h-100 border-primary-subtle"><div class="card-body">
+  <h2 class="h5"><i class="bi bi-file-earmark-excel me-1 text-success" aria-hidden="true"></i>{% if reemplaza %}Reemplazar con un Excel{% else %}Subir desde Excel{% endif %}</h2>
+  <p class="small mb-2">Sirve la hoja <strong>SALDOS_INICIALES</strong> de su libro (columnas <em>Fecha corte, Código cuenta, Cuenta, Debe, Haber, Observaciones</em>)
+    o la plantilla con todo el plan de cuentas. Las filas en cero se omiten.</p>
+  <p class="small text-body-secondary mb-3">Antes de guardar se muestra el asiento lleno para revisarlo{% if reemplaza %}: las líneas actuales del borrador se reemplazan solo cuando lo guarde{% endif %}.</p>
+  <form method="post" enctype="multipart/form-data" action="{% url 'contabilidad:balance_inicial_importar' %}" class="d-flex flex-column gap-2">
+    {% csrf_token %}
+    <label class="form-label small mb-0" for="archivo-balance">Archivo Excel (.xlsx)</label>
+    <input class="form-control" type="file" id="archivo-balance" name="archivo" accept=".xlsx,.xlsm" required>
+    <div class="d-flex flex-wrap gap-2 mt-1">
+      <button type="submit" class="btn btn-primary"><i class="bi bi-upload me-1" aria-hidden="true"></i>Leer el Excel</button>
+      <a class="btn btn-link" href="{% url 'contabilidad:balance_inicial_plantilla' %}"><i class="bi bi-download me-1" aria-hidden="true"></i>Descargar plantilla</a>
+    </div>
+  </form>
+</div></div>

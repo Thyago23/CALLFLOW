@@ -19,7 +19,8 @@
       <div class="formulario-seccion-info">
         <span class="formulario-icono" aria-hidden="true"><i class="bi bi-cash-stack"></i></span>
         <h2>Movimiento</h2>
-        <p>Una vez registrado no se edita: si hay un error, se anula con su motivo y se registra de nuevo.</p>
+        <p>Una vez registrado no se edita: si hay un error, se anula con su motivo y se registra de nuevo.
+          Su asiento se contabiliza solo en el libro diario de {{ request.empresa }}: no lo registre otra vez allí.</p>
       </div>
       <div class="row">
         <div class="col-md-6">{% include "_campo.html" with campo=form.cuenta %}</div>
@@ -27,6 +28,7 @@
         <div class="col-sm-6">{% include "_campo.html" with campo=form.fecha %}</div>
         <div class="col-sm-6">{% include "_campo.html" with campo=form.valor %}</div>
         <div class="col-12">{% include "_campo.html" with campo=form.concepto %}</div>
+        <div class="col-12">{% include "_campo.html" with campo=form.contrapartida ayuda=form.contrapartida.help_text %}</div>
       </div>
     </section>
     <section class="formulario-seccion">

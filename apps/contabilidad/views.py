@@ -10,7 +10,7 @@ from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
 from . import empresa as empresas
-from . import libros_excel, servicios
+from . import balance_inicial, libros_excel, servicios
 from .empresa import con_empresa
 from .forms import (ActivoFijoForm, AsientoForm, CuentaContableForm, CuentaFinancieraForm, LineaFormSet, MotivoForm,
                     MovimientoForm, TraspasoForm, iniciales_de_lineas, terceros_de)
@@ -111,7 +111,7 @@ def caja_detalle(request, pk):
 @con_empresa("contabilidad.view_movimientofinanciero")
 def movimientos(request):
     qs = (MovimientoFinanciero.objects.filter(cuenta__empresa=request.empresa)
-          .select_related("cuenta", "cliente", "proveedor").order_by("-fecha", "-pk"))
+          .select_related("cuenta", "cliente", "proveedor", "asiento").order_by("-fecha", "-pk"))
     cuenta, tipo, estado = request.GET.get("cuenta", ""), request.GET.get("tipo", ""), request.GET.get("estado", "")
     texto = request.GET.get("q", "").strip()
     if cuenta.isdigit():
@@ -158,13 +158,14 @@ def movimiento_crear(request):
         try:
             movimiento = servicios.registrar_movimiento(
                 request.user, cuenta=d["cuenta"], fecha=d["fecha"], tipo=d["tipo"], concepto=d["concepto"], valor=d["valor"],
-                cliente=d["cliente"], proveedor=d["proveedor"], tercero=d["tercero"], referencia=d["referencia"],
+                contrapartida=d["contrapartida"], cliente=d["cliente"], proveedor=d["proveedor"], tercero=d["tercero"], referencia=d["referencia"],
                 observaciones=d["observaciones"], soporte=d.get("soporte"), soporte_mime=getattr(form, "soporte_mime", ""))
         except ValidationError as error:
             _errores(form, error)
         else:
             messages.success(request, f"{movimiento.get_tipo_display()} de ${movimiento.valor:,.2f} registrado en "
-                                      f"{movimiento.cuenta}. Saldo: ${servicios.saldo(movimiento.cuenta):,.2f}.")
+                                      f"{movimiento.cuenta}. Saldo: ${servicios.saldo(movimiento.cuenta):,.2f}. "
+                                      f"Asiento N.º {movimiento.asiento.numero} contabilizado en el libro diario.")
             return redirect("contabilidad:caja_detalle", pk=movimiento.cuenta_id)
     return render(request, "contabilidad/movimiento_form.html", {"form": form, "seccion": "movimientos"})
 
@@ -181,7 +182,8 @@ def traspaso_crear(request):
         except ValidationError as error:
             _errores(form, error)
         else:
-            messages.success(request, f"Traspaso de ${salida.valor:,.2f} de {d['origen']} a {d['destino']} registrado.")
+            messages.success(request, f"Traspaso de ${salida.valor:,.2f} de {d['origen']} a {d['destino']} registrado "
+                                      f"(asiento N.º {salida.asiento.numero} en el libro diario).")
             return redirect("contabilidad:caja_detalle", pk=salida.cuenta_id)
     return render(request, "contabilidad/formulario.html", {
         "form": form, "seccion": "movimientos", "titulo": "Traspaso entre cuentas propias",
@@ -205,7 +207,9 @@ def movimiento_anular(request, pk):
         messages.error(request, " ".join(error.messages))
     else:
         messages.success(request, "Movimiento anulado: ya no cuenta en el saldo." +
-                         (" También se anuló el otro lado del traspaso." if movimiento.es_traspaso else ""))
+                         (" También se anuló el otro lado del traspaso." if movimiento.es_traspaso else "") +
+                         (f" Su asiento N.º {movimiento.asiento.numero} quedó anulado en el libro diario."
+                          if movimiento.asiento_id else ""))
     return redirect("contabilidad:caja_detalle", pk=movimiento.cuenta_id)
 
 
@@ -333,15 +337,20 @@ def _aviso_mayor(asiento: Asiento) -> str:
     return f"Asiento N.º {asiento.numero} contabilizado y registrado en el libro mayor ({len(cuentas)} cuentas: {lista})."
 
 
-def _form_asiento(request, asiento: Asiento):
+def _form_asiento(request, asiento: Asiento, importado: balance_inicial.BalanceLeido | None = None):
+    """Formulario del asiento. `importado`: líneas leídas del Excel del balance inicial, para revisarlas antes de guardar."""
     nuevo = asiento.pk is None
     cuentas = servicios.cuentas_de_movimiento()
     terceros = terceros_de(request.empresa)
-    form = AsientoForm(request.POST or None, instance=asiento)
-    inicial = iniciales_de_lineas(asiento) if not nuevo else None
-    lineas = LineaFormSet(request.POST or None, initial=inicial, prefix="lineas",
+    datos = None if importado else (request.POST or None)
+    form = AsientoForm(datos, instance=asiento)
+    if importado:
+        inicial = importado.lineas
+    else:
+        inicial = iniciales_de_lineas(asiento) if not nuevo else None
+    lineas = LineaFormSet(datos, initial=inicial, prefix="lineas",
                           form_kwargs={"cuentas": cuentas, "terceros": terceros})
-    if request.method == "POST" and form.is_valid() and lineas.is_valid():
+    if datos is not None and request.method == "POST" and form.is_valid() and lineas.is_valid():
         asiento = form.save(commit=False)
         asiento.empresa = request.empresa
         guardado = False
@@ -366,7 +375,9 @@ def _form_asiento(request, asiento: Asiento):
             return redirect("contabilidad:asiento_detalle", pk=asiento.pk)
     return render(request, "contabilidad/asiento_form.html", {
         "form": form, "lineas": lineas, "asiento": asiento, "nuevo": nuevo, "seccion": "diario",
-        "es_apertura": asiento.tipo == Asiento.Tipo.APERTURA})
+        "es_apertura": asiento.tipo == Asiento.Tipo.APERTURA, "importado": importado,
+        "accion_url": (reverse("contabilidad:asiento_crear") + "?tipo=APERTURA" if nuevo
+                       else reverse("contabilidad:asiento_editar", args=[asiento.pk])) if importado else ""})
 
 
 @con_empresa("contabilidad.add_asiento")
@@ -397,6 +408,7 @@ def asiento_detalle(request, pk):
     return render(request, "contabilidad/asiento_detalle.html", {
         "asiento": asiento, "lineas": lineas, "debe": debe, "haber": haber, "diferencia": debe - haber,
         "cuentas_mayor": servicios.cuentas_del_asiento(asiento),
+        "movimientos": asiento.movimientos.select_related("cuenta"),
         "seccion": "saldos" if asiento.tipo == Asiento.Tipo.APERTURA else "diario", "motivo_form": MotivoForm()})
 
 
@@ -447,6 +459,38 @@ def saldos_iniciales(request):
         return redirect("contabilidad:asiento_detalle", pk=apertura.pk)
     return render(request, "contabilidad/saldos_iniciales.html", {
         "seccion": "saldos", "cajas": CuentaFinanciera.objects.filter(empresa=request.empresa)})
+
+
+@con_empresa("contabilidad.add_asiento", "contabilidad.change_asiento")
+def balance_inicial_importar(request):
+    """Sube el Excel del balance inicial y abre el asiento de apertura ya lleno, para revisarlo antes de guardar."""
+    apertura = servicios.apertura_de(request.empresa)
+    if apertura and not apertura.es_borrador:
+        messages.error(request, "El balance inicial ya está contabilizado. Para reemplazarlo, anule primero el asiento de apertura.")
+        return redirect("contabilidad:asiento_detalle", pk=apertura.pk)
+    if request.method != "POST" or not request.FILES.get("archivo"):
+        if request.method == "POST":
+            messages.error(request, "Elija el archivo Excel del balance inicial.")
+        return redirect("contabilidad:saldos_iniciales")
+    try:
+        leido = balance_inicial.leer(request.FILES["archivo"])
+    except ValidationError as error:
+        messages.error(request, " ".join(error.messages))
+        return redirect(apertura and reverse("contabilidad:asiento_detalle", args=[apertura.pk])
+                        or reverse("contabilidad:saldos_iniciales"))
+    asiento = apertura or Asiento(empresa=request.empresa, tipo=Asiento.Tipo.APERTURA, concepto="Balance inicial")
+    if leido.fecha:
+        asiento.fecha = leido.fecha
+    if not asiento.documento:
+        asiento.documento = request.FILES["archivo"].name[:80]
+    return _form_asiento(request, asiento, importado=leido)
+
+
+@con_empresa("contabilidad.view_asiento")
+def balance_inicial_plantilla(request):
+    contenido = libros_excel.plantilla_balance_inicial(request.empresa, servicios.cuentas_de_movimiento(),
+                                                       parse_date(request.GET.get("fecha") or "") or timezone.localdate())
+    return _excel(contenido, f"Balance inicial {request.empresa.nombre}")
 
 
 # --------------------------------------------------------------------------- balance y mayor

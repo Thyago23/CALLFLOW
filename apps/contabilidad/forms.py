@@ -138,6 +138,10 @@ class MovimientoForm(Base, forms.Form):
     fecha = forms.DateField(widget=_FECHA)
     valor = forms.DecimalField(label="Valor ($)", **_VALOR)
     concepto = forms.CharField(max_length=200, widget=forms.TextInput(attrs={"placeholder": "Ej.: abono trámite visa EE. UU."}))
+    contrapartida = forms.ModelChoiceField(
+        label="Contrapartida (cuenta del libro diario)", queryset=CuentaContable.objects.none(), empty_label="Seleccione…",
+        help_text="Contra qué cuenta va: el ingreso del servicio, el gasto que se paga, Clientes si cobra una deuda, "
+                  "Proveedores si paga una factura… Con esto se contabiliza el asiento solo.")
     cliente = forms.ModelChoiceField(queryset=Cliente.objects.none(), required=False, empty_label="—")
     proveedor = forms.ModelChoiceField(queryset=Proveedor.objects.none(), required=False, empty_label="—")
     tercero = forms.CharField(label="Otro tercero", max_length=150, required=False,
@@ -149,6 +153,8 @@ class MovimientoForm(Base, forms.Form):
     def __init__(self, *args, empresa, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["cuenta"].queryset = _cuentas_de(empresa)
+        self.fields["contrapartida"].queryset = servicios.cuentas_de_movimiento()
+        self.fields["contrapartida"].label_from_instance = lambda c: f"{c.codigo} {c.nombre}"
         self.fields["cliente"].queryset = Cliente.objects.filter(empresa=empresa, activo=True)
         self.fields["proveedor"].queryset = Proveedor.objects.filter(empresa=empresa, activo=True)
         self.fields["fecha"].initial = timezone.localdate()
@@ -163,6 +169,9 @@ class MovimientoForm(Base, forms.Form):
         datos = super().clean()
         if datos.get("cliente") and datos.get("proveedor"):
             self.add_error("proveedor", "Elija un cliente o un proveedor, no los dos.")
+        cuenta, contrapartida = datos.get("cuenta"), datos.get("contrapartida")
+        if cuenta and contrapartida and cuenta.cuenta_contable_id == contrapartida.pk:
+            self.add_error("contrapartida", f"La contrapartida no puede ser la misma cuenta de {cuenta.nombre}.")
         return datos
 
 
@@ -316,7 +325,8 @@ class AsientoForm(Base, forms.ModelForm):
 class LineaForm(forms.Form):
     """Una fila del asiento. El tercero es un solo selector con clientes y proveedores («c:5», «p:3»)."""
 
-    cuenta = forms.ModelChoiceField(queryset=CuentaContable.objects.none(), empty_label="Cuenta…")
+    # No es obligatoria en el campo: una línea vaciada se ignora; una con valor y sin cuenta se marca en clean().
+    cuenta = forms.ModelChoiceField(queryset=CuentaContable.objects.none(), empty_label="Cuenta…", required=False)
     detalle = forms.CharField(max_length=255, required=False)
     tercero = forms.ChoiceField(required=False)
     debe = forms.DecimalField(min_value=Decimal("0"), max_digits=14, decimal_places=2, required=False)
@@ -339,6 +349,8 @@ class LineaForm(forms.Form):
         datos = super().clean()
         debe, haber = datos.get("debe") or Decimal("0"), datos.get("haber") or Decimal("0")
         if not datos.get("cuenta"):
+            if debe or haber:
+                self.add_error("cuenta", "Elija la cuenta de esta línea.")
             return datos
         if debe and haber:
             raise ValidationError("Cada línea va al debe o al haber, no a los dos.")

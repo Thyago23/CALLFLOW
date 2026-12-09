@@ -25,6 +25,8 @@
       <form method="post" action="{% url 'contabilidad:asiento_borrar' asiento.pk %}" onsubmit="return confirm('¿Borrar este borrador?');">{% csrf_token %}
         <button type="submit" class="btn btn-outline-danger"><i class="bi bi-trash me-1" aria-hidden="true"></i>Borrar</button></form>
       {% endif %}
+    {% elif asiento.estado == 'CONTABILIZADO' and movimientos %}
+      <span class="small text-body-secondary" style="max-width:18rem">Para anularlo, anule el movimiento en Caja y bancos.</span>
     {% elif asiento.estado == 'CONTABILIZADO' and perms.contabilidad.change_asiento %}
       <details class="text-start">
         <summary class="btn btn-outline-danger"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>Anular</summary>
@@ -40,12 +42,18 @@
   </div>
 </div>
 
+{% if movimientos %}<div class="alert alert-light border py-2 small"><i class="bi bi-bank me-1" aria-hidden="true"></i>Generado automáticamente desde Caja y bancos:
+  {% for m in movimientos %}<a class="ms-1" href="{% url 'contabilidad:caja_detalle' m.cuenta_id %}">{{ m.get_tipo_display }} en {{ m.cuenta.nombre }}</a>{% if not forloop.last %} ·{% endif %}{% endfor %}.</div>{% endif %}
 {% if asiento.estado == 'ANULADO' %}<div class="alert alert-secondary">Anulado el {{ asiento.anulado_en|date:"d/m/Y H:i" }} por {{ asiento.anulado_por.get_full_name|default:asiento.anulado_por }}: {{ asiento.motivo_anulacion }}</div>{% endif %}
 {% if asiento.es_borrador and diferencia %}<div class="alert alert-warning">El asiento no cuadra: diferencia de $ {{ diferencia|dinero }}. Corríjalo antes de contabilizarlo.</div>{% endif %}
 {% if asiento.estado == 'CONTABILIZADO' %}<div class="alert alert-success py-2 small"><i class="bi bi-journal-bookmark me-1" aria-hidden="true"></i>Registrado en el libro mayor de:
   {% for c in cuentas_mayor %}<a class="ms-1" href="{% url 'contabilidad:mayor' c.pk %}"><span class="font-monospace">{{ c.codigo }}</span> {{ c.nombre }}</a>{% if not forloop.last %} ·{% endif %}{% endfor %}</div>
 {% elif asiento.es_borrador %}<div class="alert alert-info py-2 small"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>Mientras sea borrador no pasa al libro mayor. Al contabilizarlo se registra solo en el mayor de cada cuenta.</div>
 {% elif asiento.estado == 'ANULADO' %}<div class="alert alert-secondary py-2 small">Al anularse salió del libro mayor y del balance.</div>{% endif %}
+{% if asiento.tipo == 'APERTURA' and asiento.es_borrador and perms.contabilidad.add_asiento and perms.contabilidad.change_asiento %}
+<details class="mb-3"><summary class="btn btn-sm btn-outline-success"><i class="bi bi-file-earmark-excel me-1" aria-hidden="true"></i>Reemplazar el balance inicial con un Excel</summary>
+  <div class="mt-2" style="max-width:36rem">{% include "contabilidad/_importar_balance.html" with reemplaza=True %}</div></details>
+{% endif %}
 
 <div class="card mb-3"><div class="table-responsive"><table class="table table-sm align-middle mb-0">
   <thead><tr><th scope="col">Cuenta</th><th scope="col">Detalle</th><th scope="col" class="d-none d-md-table-cell">Tercero</th><th scope="col" class="text-end">Debe</th><th scope="col" class="text-end">Haber</th></tr></thead>
