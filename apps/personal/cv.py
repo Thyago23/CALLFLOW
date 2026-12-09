@@ -139,21 +139,55 @@ def _telefonos(texto: str) -> list[str]:
     return encontrados
 
 
-def extraer_telefono(texto: str) -> str | None:
-    """Prefiere el celular (09…) sobre el fijo."""
-    telefonos = _telefonos(texto)
-    celulares = [t for t in telefonos if t.startswith("09")]
-    return (celulares or telefonos or [None])[0]
+# Rótulos de la cédula y del teléfono (sin tildes, en minúsculas; los más largos primero). Las cédulas de Guayas
+# empiezan con 09, igual que los celulares: por la forma del número no se distinguen, por el rótulo sí.
+ETIQUETAS_CEDULA = ("cedula de identidad", "cedula de ciudadania", "numero de cedula", "no\\.? de cedula", "cedula",
+                    "c\\.i\\.", "documento de identidad", "identificacion")
+ETIQUETAS_TELEFONO = ("telefono celular", "telefono movil", "numero de celular", "telefono", "celular", "movil",
+                      "whatsapp")
+RE_CEDULA = re.compile(r"(?<!\d)\d{9}-?\d(?!\d)")
+
+
+def _cedula_con_rotulo(lineas: list[str]) -> str | None:
+    """La cédula escrita junto a su rótulo ('Cédula: 0912345678'), si es válida."""
+    valor = _valor_de_etiqueta(lineas, ETIQUETAS_CEDULA) or ""
+    for candidato in RE_CEDULA.findall(valor):
+        if validadores.cedula_valida(cedula := candidato.replace("-", "")):
+            return cedula
+    return None
+
+
+def _telefono_con_rotulo(lineas: list[str]) -> str | None:
+    """El teléfono escrito junto a su rótulo ('Teléfono celular: 0991234567')."""
+    return next(iter(_telefonos(_valor_de_etiqueta(lineas, ETIQUETAS_TELEFONO) or "")), None)
 
 
 def extraer_cedula(texto: str) -> str | None:
-    """Primera secuencia de 10 dígitos (admite '171234567-8') con dígito verificador válido."""
-    telefonos = set(_telefonos(texto))
-    for candidato in re.findall(r"(?<!\d)\d{9}-?\d(?!\d)", texto):
+    """
+    La cédula con su rótulo; si no lo tiene, la primera secuencia de 10 dígitos (admite '171234567-8') con
+    dígito verificador válido que no sea el teléfono.
+    """
+    lineas = _lineas(texto)
+    if cedula := _cedula_con_rotulo(lineas):
+        return cedula
+    # Sin rótulo, un número con forma de celular se descarta, salvo que el celular ya esté identificado por el suyo.
+    telefono = _telefono_con_rotulo(lineas)
+    descartar = {telefono} if telefono else set(_telefonos(texto))
+    for candidato in RE_CEDULA.findall(texto):
         cedula = candidato.replace("-", "")
-        if cedula not in telefonos and validadores.cedula_valida(cedula):
+        if cedula not in descartar and validadores.cedula_valida(cedula):
             return cedula
     return None
+
+
+def extraer_telefono(texto: str) -> str | None:
+    """El teléfono con su rótulo; si no, el primero que no sea la cédula, prefiriendo el celular (09…) al fijo."""
+    if telefono := _telefono_con_rotulo(_lineas(texto)):
+        return telefono
+    cedula = extraer_cedula(texto)
+    telefonos = [t for t in _telefonos(texto) if t != cedula]
+    celulares = [t for t in telefonos if t.startswith("09")]
+    return (celulares or telefonos or [None])[0]
 
 
 def _fecha_en(texto: str) -> date | None:

@@ -91,6 +91,25 @@ class LecturaCVTests(TestCase):
         self.assertNotIn("identificacion", datos)
         self.assertEqual(datos["telefono"], "0991234567")
 
+    def test_cedula_de_guayas_que_empieza_con_09_no_se_confunde_con_el_celular(self):
+        """Casillas de la plantilla de la empresa: la cédula 09… parece un celular, pero el rótulo manda."""
+        datos = cv.extraer_datos("Nombres: Ana Lucía\nApellidos: Vera Mora\nCédula: 0912345675\n"
+                                 "Teléfono celular: 0991234567\n")
+        self.assertEqual((datos["identificacion"], datos["telefono"]), ("0912345675", "0991234567"))
+
+    def test_cedula_09_con_rotulo_y_celular_sin_rotulo(self):
+        datos = cv.extraer_datos("Ana Vera\nQuito | +593 99 123 4567 | ana@correo.com\nC.I.: 0926877853\n")
+        self.assertEqual((datos["identificacion"], datos["telefono"]), ("0926877853", "0991234567"))
+
+    def test_cedula_09_sin_rotulo_con_celular_rotulado(self):
+        datos = cv.extraer_datos("Ana Vera\n0912345675\nCelular: 0991234567\n")
+        self.assertEqual((datos["identificacion"], datos["telefono"]), ("0912345675", "0991234567"))
+
+    def test_cedula_09_sin_celular_no_se_vuelve_telefono(self):
+        datos = cv.extraer_datos("Ana Vera\nCédula: 0912345675\n")
+        self.assertEqual(datos["identificacion"], "0912345675")
+        self.assertNotIn("telefono", datos)
+
     def test_formato_de_la_empresa_con_datos_separados_por_barras(self):
         """Formato estándar: nombre, cargo, contacto con '|' y una línea de datos personales."""
         texto = (
