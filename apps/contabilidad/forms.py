@@ -315,11 +315,13 @@ class AsientoForm(Base, forms.ModelForm):
         fields = ["fecha", "tipo", "concepto", "documento", "observaciones"]
         widgets = {"fecha": _FECHA}
 
-    def clean_fecha(self):
-        fecha = self.cleaned_data["fecha"]
-        if fecha > timezone.localdate():
-            raise ValidationError("La fecha no puede ser futura.")
-        return fecha
+    def clean(self):
+        datos = super().clean()
+        fecha = datos.get("fecha")
+        # El balance inicial es anual y se prepara antes de que empiece el año (p. ej. el de 1/1/2027 en diciembre).
+        if fecha and fecha > timezone.localdate() and datos.get("tipo") != Asiento.Tipo.APERTURA:
+            self.add_error("fecha", "La fecha no puede ser futura (solo el balance inicial puede tener fecha futura).")
+        return datos
 
 
 class LineaForm(forms.Form):

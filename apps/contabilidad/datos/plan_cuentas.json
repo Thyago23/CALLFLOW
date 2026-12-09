@@ -49,13 +49,6 @@
   "descripcion": "Registra los movimientos de la cuenta bancaria corriente."
  },
  {
-  "codigo": "1.1.02.02",
-  "nombre": "Banco cuenta de ahorros",
-  "tipo": "ACTIVO",
-  "naturaleza": "DEUDORA",
-  "descripcion": "Registra los movimientos de la cuenta bancaria de ahorros."
- },
- {
   "codigo": "1.1.03",
   "nombre": "Cuentas por cobrar",
   "tipo": "ACTIVO",
@@ -64,27 +57,20 @@
  },
  {
   "codigo": "1.1.03.01",
-  "nombre": "Clientes nacionales",
+  "nombre": "Clientes",
   "tipo": "ACTIVO",
   "naturaleza": "DEUDORA",
   "descripcion": "Registra valores pendientes de cobro a clientes nacionales."
  },
  {
   "codigo": "1.1.03.02",
-  "nombre": "Clientes internacionales",
-  "tipo": "ACTIVO",
-  "naturaleza": "DEUDORA",
-  "descripcion": "Registra valores pendientes de cobro a clientes internacionales."
- },
- {
-  "codigo": "1.1.03.03",
   "nombre": "Anticipos a empleados",
   "tipo": "ACTIVO",
   "naturaleza": "DEUDORA",
   "descripcion": "Registra anticipos entregados a empleados."
  },
  {
-  "codigo": "1.1.03.04",
+  "codigo": "1.1.03.03",
   "nombre": "Otras cuentas por cobrar",
   "tipo": "ACTIVO",
   "naturaleza": "DEUDORA",
@@ -103,20 +89,6 @@
   "tipo": "ACTIVO",
   "naturaleza": "DEUDORA",
   "descripcion": "Registra IVA susceptible de crédito tributario."
- },
- {
-  "codigo": "1.1.04.02",
-  "nombre": "Retenciones en la fuente de impuesto a la renta",
-  "tipo": "ACTIVO",
-  "naturaleza": "DEUDORA",
-  "descripcion": "Registra retenciones de impuesto a la renta efectuadas a la empresa."
- },
- {
-  "codigo": "1.1.04.03",
-  "nombre": "Retenciones de IVA",
-  "tipo": "ACTIVO",
-  "naturaleza": "DEUDORA",
-  "descripcion": "Registra retenciones de IVA efectuadas a la empresa."
  },
  {
   "codigo": "1.1.05",
@@ -239,17 +211,17 @@
  },
  {
   "codigo": "2.1.01.01",
-  "nombre": "Proveedores nacionales",
+  "nombre": "Proveedores",
   "tipo": "PASIVO",
   "naturaleza": "ACREEDORA",
   "descripcion": "Registra deudas con proveedores nacionales."
  },
  {
   "codigo": "2.1.01.02",
-  "nombre": "Proveedores internacionales",
+  "nombre": "Otras cuentas por pagar",
   "tipo": "PASIVO",
   "naturaleza": "ACREEDORA",
-  "descripcion": "Registra deudas con proveedores internacionales."
+  "descripcion": "Registra otras obligaciones pendientes de pago que no son con proveedores."
  },
  {
   "codigo": "2.1.02",
@@ -280,20 +252,6 @@
   "descripcion": "Registra IVA generado pendiente de pago."
  },
  {
-  "codigo": "2.1.03.02",
-  "nombre": "Retenciones en la fuente por pagar",
-  "tipo": "PASIVO",
-  "naturaleza": "ACREEDORA",
-  "descripcion": "Registra retenciones de impuesto a la renta pendientes de pago."
- },
- {
-  "codigo": "2.1.03.03",
-  "nombre": "Retenciones de IVA por pagar",
-  "tipo": "PASIVO",
-  "naturaleza": "ACREEDORA",
-  "descripcion": "Registra retenciones de IVA pendientes de pago."
- },
- {
   "codigo": "2.1.04",
   "nombre": "Obligaciones laborales",
   "tipo": "PASIVO",
@@ -309,7 +267,7 @@
  },
  {
   "codigo": "2.1.04.02",
-  "nombre": "Aportes al IESS por pagar",
+  "nombre": "Seguro privado",
   "tipo": "PASIVO",
   "naturaleza": "ACREEDORA",
   "descripcion": "Registra aportes al IESS pendientes de pago."
@@ -351,7 +309,7 @@
  },
  {
   "codigo": "2.1.05.02",
-  "nombre": "Anticipos recibidos por asesorías",
+  "nombre": "Anticipos recibidos por paquete de viaje",
   "tipo": "PASIVO",
   "naturaleza": "ACREEDORA",
   "descripcion": "Registra anticipos recibidos por servicios de asesoría."
@@ -390,20 +348,6 @@
   "tipo": "PATRIMONIO",
   "naturaleza": "ACREEDORA",
   "descripcion": "Agrupa los aportes de los propietarios."
- },
- {
-  "codigo": "3.1.01",
-  "nombre": "Capital social",
-  "tipo": "PATRIMONIO",
-  "naturaleza": "ACREEDORA",
-  "descripcion": "Registra el capital aportado por los socios."
- },
- {
-  "codigo": "3.1.02",
-  "nombre": "Aportes de socios",
-  "tipo": "PATRIMONIO",
-  "naturaleza": "ACREEDORA",
-  "descripcion": "Registra aportes realizados por los socios."
  },
  {
   "codigo": "3.2",
@@ -484,52 +428,17 @@
  },
  {
   "codigo": "4.1.01.01",
-  "nombre": "Ingresos por asesoría de visas",
+  "nombre": "Ingresos por asesoría y gestion de visas",
   "tipo": "INGRESO",
   "naturaleza": "ACREEDORA",
   "descripcion": "Registra ingresos por asesoría de visas."
  },
  {
   "codigo": "4.1.01.02",
-  "nombre": "Ingresos por gestión de visas",
+  "nombre": "Ingresos por paquetes de viajes",
   "tipo": "INGRESO",
   "naturaleza": "ACREEDORA",
   "descripcion": "Registra ingresos por gestión de visas."
- },
- {
-  "codigo": "4.1.01.03",
-  "nombre": "Ingresos por trámites migratorios",
-  "tipo": "INGRESO",
-  "naturaleza": "ACREEDORA",
-  "descripcion": "Registra ingresos por trámites migratorios."
- },
- {
-  "codigo": "4.1.01.04",
-  "nombre": "Ingresos por asesoría consular",
-  "tipo": "INGRESO",
-  "naturaleza": "ACREEDORA",
-  "descripcion": "Registra ingresos por asesoría consular."
- },
- {
-  "codigo": "4.1.01.05",
-  "nombre": "Ingresos por preparación de documentación",
-  "tipo": "INGRESO",
-  "naturaleza": "ACREEDORA",
-  "descripcion": "Registra ingresos por preparación de documentación."
- },
- {
-  "codigo": "4.1.01.06",
-  "nombre": "Ingresos por renovación de visas",
-  "tipo": "INGRESO",
-  "naturaleza": "ACREEDORA",
-  "descripcion": "Registra ingresos por renovación de visas."
- },
- {
-  "codigo": "4.1.01.07",
-  "nombre": "Ingresos por traducción y revisión documental",
-  "tipo": "INGRESO",
-  "naturaleza": "ACREEDORA",
-  "descripcion": "Registra ingresos por traducción y revisión documental."
  },
  {
   "codigo": "4.2",
@@ -564,56 +473,63 @@
   "nombre": "Costos directos de servicios",
   "tipo": "COSTOS",
   "naturaleza": "DEUDORA",
-  "descripcion": "Agrupa costos directamente atribuibles a los servicios."
+  "descripcion": "Agrupa los costos directos relacionados con los servicios ofrecidos."
  },
  {
   "codigo": "5.1.01",
+  "nombre": "Costos directos de trámites de visas",
+  "tipo": "COSTOS",
+  "naturaleza": "DEUDORA",
+  "descripcion": "Agrupa los costos relacionados con los trámites de visas."
+ },
+ {
+  "codigo": "5.1.01.01",
   "nombre": "Honorarios de profesionales externos",
   "tipo": "COSTOS",
   "naturaleza": "DEUDORA",
-  "descripcion": "Registra honorarios de profesionales externos relacionados con los servicios."
+  "descripcion": "Registra pagos a profesionales externos por servicios relacionados con trámites de visas."
  },
  {
   "codigo": "5.1.02",
-  "nombre": "Servicios de traducción externa",
+  "nombre": "Costos directos de paquetes turísticos",
   "tipo": "COSTOS",
   "naturaleza": "DEUDORA",
-  "descripcion": "Registra costos por servicios de traducción contratados externamente."
+  "descripcion": "Agrupa los costos relacionados con los paquetes turísticos."
+ },
+ {
+  "codigo": "5.1.02.01",
+  "nombre": "Servicios de alojamiento, transporte y turismo",
+  "tipo": "COSTOS",
+  "naturaleza": "DEUDORA",
+  "descripcion": "Registra pagos por alojamiento, transporte y servicios turísticos."
+ },
+ {
+  "codigo": "5.1.02.03",
+  "nombre": "Otros costos de paquetes turísticos",
+  "tipo": "COSTOS",
+  "naturaleza": "DEUDORA",
+  "descripcion": "Registra otros costos relacionados con paquetes turísticos."
  },
  {
   "codigo": "5.1.03",
-  "nombre": "Servicios de asesoría especializada",
+  "nombre": "Costos directos de asesorías",
   "tipo": "COSTOS",
   "naturaleza": "DEUDORA",
-  "descripcion": "Registra costos por asesorías especializadas directamente relacionadas con los servicios."
+  "descripcion": "Agrupa los costos relacionados con los servicios de asesorías."
  },
  {
-  "codigo": "5.1.04",
-  "nombre": "Gastos de mensajería de trámites",
+  "codigo": "5.1.03.01",
+  "nombre": "Honorarios de asesores externos",
   "tipo": "COSTOS",
   "naturaleza": "DEUDORA",
-  "descripcion": "Registra costos de mensajería directamente relacionados con trámites."
+  "descripcion": "Registra pagos por honorarios de asesores externos."
  },
  {
-  "codigo": "5.1.05",
-  "nombre": "Servicios de procesamiento documental",
+  "codigo": "5.1.03.02",
+  "nombre": "Otros costos de asesorías",
   "tipo": "COSTOS",
   "naturaleza": "DEUDORA",
-  "descripcion": "Registra costos por procesamiento documental."
- },
- {
-  "codigo": "5.1.06",
-  "nombre": "Gastos directos de gestión de trámites",
-  "tipo": "COSTOS",
-  "naturaleza": "DEUDORA",
-  "descripcion": "Registra costos directamente relacionados con la gestión de trámites."
- },
- {
-  "codigo": "5.1.07",
-  "nombre": "Otros costos directos del servicio",
-  "tipo": "COSTOS",
-  "naturaleza": "DEUDORA",
-  "descripcion": "Registra otros costos directamente atribuibles a los servicios."
+  "descripcion": "Registra otros costos relacionados con servicios de asesorías."
  },
  {
   "codigo": "6",
@@ -638,94 +554,108 @@
  },
  {
   "codigo": "6.1.02",
-  "nombre": "Aporte patronal al IESS",
-  "tipo": "GASTOS",
-  "naturaleza": "DEUDORA",
-  "descripcion": "Registra aportes patronales al IESS."
- },
- {
-  "codigo": "6.1.03",
-  "nombre": "Décimo tercer sueldo",
-  "tipo": "GASTOS",
-  "naturaleza": "DEUDORA",
-  "descripcion": "Registra el gasto por décimo tercer sueldo."
- },
- {
-  "codigo": "6.1.04",
-  "nombre": "Décimo cuarto sueldo",
-  "tipo": "GASTOS",
-  "naturaleza": "DEUDORA",
-  "descripcion": "Registra el gasto por décimo cuarto sueldo."
- },
- {
-  "codigo": "6.1.05",
   "nombre": "Vacaciones",
   "tipo": "GASTOS",
   "naturaleza": "DEUDORA",
   "descripcion": "Registra el gasto correspondiente a vacaciones."
  },
  {
-  "codigo": "6.1.06",
+  "codigo": "6.1.03",
   "nombre": "Arriendo de oficina",
   "tipo": "GASTOS",
   "naturaleza": "DEUDORA",
   "descripcion": "Registra gastos por arrendamiento de oficina."
  },
  {
-  "codigo": "6.1.07",
+  "codigo": "6.1.04",
   "nombre": "Servicios básicos",
   "tipo": "GASTOS",
   "naturaleza": "DEUDORA",
   "descripcion": "Registra gastos de servicios básicos."
  },
  {
-  "codigo": "6.1.08",
+  "codigo": "6.1.05",
   "nombre": "Internet y telefonía",
   "tipo": "GASTOS",
   "naturaleza": "DEUDORA",
   "descripcion": "Registra gastos de internet y telefonía."
  },
  {
-  "codigo": "6.1.09",
+  "codigo": "6.1.06",
   "nombre": "Suministros de oficina",
   "tipo": "GASTOS",
   "naturaleza": "DEUDORA",
   "descripcion": "Registra compras de suministros utilizados en la oficina."
  },
  {
-  "codigo": "6.1.10",
+  "codigo": "6.1.07",
   "nombre": "Mantenimiento de equipos",
   "tipo": "GASTOS",
   "naturaleza": "DEUDORA",
   "descripcion": "Registra gastos de mantenimiento y reparación de equipos."
  },
  {
-  "codigo": "6.1.11",
+  "codigo": "6.1.08",
   "nombre": "Depreciaciones",
   "tipo": "GASTOS",
   "naturaleza": "DEUDORA",
   "descripcion": "Registra el gasto por depreciación de activos fijos."
  },
  {
-  "codigo": "6.1.12",
+  "codigo": "6.1.09",
   "nombre": "Honorarios profesionales",
   "tipo": "GASTOS",
   "naturaleza": "DEUDORA",
   "descripcion": "Registra honorarios profesionales relacionados con la administración."
  },
  {
-  "codigo": "6.1.13",
+  "codigo": "6.1.10",
   "nombre": "Servicios contables",
   "tipo": "GASTOS",
   "naturaleza": "DEUDORA",
   "descripcion": "Registra servicios contratados para contabilidad."
  },
  {
-  "codigo": "6.1.14",
+  "codigo": "6.1.11",
   "nombre": "Gastos de limpieza",
   "tipo": "GASTOS",
   "naturaleza": "DEUDORA",
   "descripcion": "Registra gastos por servicios y productos de limpieza."
+ },
+ {
+  "codigo": "6.1.12",
+  "nombre": "Gastos de integración y eventos empresariales",
+  "tipo": "GASTOS",
+  "naturaleza": "DEUDORA",
+  "descripcion": "Registra los gastos por organización de eventos, integraciones, celebraciones y actividades recreativas para el personal de la empresa."
+ },
+ {
+  "codigo": "6.1.13",
+  "nombre": "Gastos de decoración y ambientación",
+  "tipo": "GASTOS",
+  "naturaleza": "DEUDORA",
+  "descripcion": "Registra los gastos por compra de alimentos, bebidas, refrigerios y servicios de alimentación destinados a eventos e integraciones empresariales."
+ },
+ {
+  "codigo": "6.1.14",
+  "nombre": "Gastos de alimentación y refrigerios",
+  "tipo": "GASTOS",
+  "naturaleza": "DEUDORA",
+  "descripcion": "Registra las compras de adornos, globos, carteles, banderas y materiales utilizados para decorar y ambientar eventos de la empresa."
+ },
+ {
+  "codigo": "6.1.15",
+  "nombre": "Gastos de premios y reconocimientos",
+  "tipo": "GASTOS",
+  "naturaleza": "DEUDORA",
+  "descripcion": "Registra los gastos por compra de trofeos, medallas, obsequios y premios destinados a concursos, dinámicas y reconocimientos realizados por la empresa."
+ },
+ {
+  "codigo": "6.1.16",
+  "nombre": "Gastos de publicidad y promoción",
+  "tipo": "GASTOS",
+  "naturaleza": "DEUDORA",
+  "descripcion": "Registra los gastos por diseño, impresión y difusión de material publicitario para promocionar eventos, actividades y servicios de la empresa."
  },
  {
   "codigo": "6.2",
