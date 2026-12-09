@@ -97,10 +97,11 @@ def _datos_fila(m) -> dict:
     """Lo que la planilla muestra de un producto (para refrescar la fila sin recargar la página)."""
     return {
         "valores": {"categoria": m.categoria.nombre, "nombre": m.nombre, "unidad": m.unidad_medida,
-                    "stock": _numero(m.stock_actual), "minimo": _numero(m.stock_minimo), "stock_visto": _numero(m.stock_actual)},
+                    "stock": _numero(m.stock_actual), "minimo": _numero(m.stock_minimo), "stock_visto": _numero(m.stock_actual),
+                    "fecha_compra": m.ultima_compra.isoformat() if m.ultima_compra else "",
+                    "compra": m.ultima_compra_id or ""},
         "calculado": {"comprar": _numero(m.cantidad_a_comprar), "estado": m.estado_lista,
                       "registrado": timezone.localtime(m.ultimo_registro).strftime("%d/%m/%Y") if m.ultimo_registro else "—",
-                      "comprado": m.ultima_compra.strftime("%d/%m/%Y") if m.ultima_compra else "—",
                       "responsable": m.ultimo_responsable or "—"},
     }
 
@@ -182,6 +183,7 @@ def _con_ultimo_movimiento(qs) -> list:
     compra = CompraSuministro.objects.filter(material=OuterRef("pk")).order_by("-fecha_compra", "-pk")
     materiales = list(qs.annotate(ultimo_registro=Subquery(ultimo.values("fecha")[:1]),
                                   ultima_compra=Subquery(compra.values("fecha_compra")[:1]),
+                                  ultima_compra_id=Subquery(compra.values("pk")[:1]),
                                   ultimo_responsable_id=Subquery(ultimo.values("responsable")[:1])))
     ids = {m.ultimo_responsable_id for m in materiales if m.ultimo_responsable_id}
     nombres = {u.pk: u.get_full_name() or u.get_username() for u in get_user_model().objects.filter(pk__in=ids)}

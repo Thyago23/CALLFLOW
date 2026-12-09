@@ -258,6 +258,27 @@
       const fila = e.target.closest && e.target.closest("tr[data-fila]");
       if (fila && (e.target.name === "stock" || e.target.name === "minimo")) recalcular(fila);
     });
+    // Columna «Comprado»: mientras se escribe la fecha a mano el navegador la da por cambiada en cada número
+    // (año 0002, 0020…), así que se guarda al salir de la celda. Elegida en el calendario se guarda al momento.
+    function fechaLista(campo) {
+      if (campo.value === campo.dataset.enviada) return;
+      campo.dataset.enviada = campo.value;
+      campo.dispatchEvent(new Event("fechaLista", {bubbles: true}));
+    }
+    function esFechaDeFila(el) { return el && el.type === "date" && el.closest && el.closest("tr[data-fila]"); }
+    document.body.addEventListener("focusin", function (e) {
+      if (esFechaDeFila(e.target)) { e.target.dataset.enviada = e.target.value; delete e.target.dataset.tecleando; }
+    });
+    document.body.addEventListener("keydown", function (e) {
+      if (esFechaDeFila(e.target) && /^[0-9]$|Backspace|Delete|ArrowUp|ArrowDown/.test(e.key)) e.target.dataset.tecleando = "1";
+    }, true);
+    document.body.addEventListener("change", function (e) {
+      if (esFechaDeFila(e.target) && !e.target.dataset.tecleando) fechaLista(e.target);
+    });
+    document.body.addEventListener("focusout", function (e) {
+      if (esFechaDeFila(e.target)) fechaLista(e.target);
+    });
+
     // Lo que había antes de editar, para deshacer con Esc.
     document.body.addEventListener("focusin", function (e) {
       if (e.target.closest && e.target.closest(".planilla-editable") && e.target.name) e.target.dataset.antes = e.target.value;
@@ -276,7 +297,6 @@
         fila.querySelector("[data-celda=comprar]").textContent = c.comprar;
         pintarEstado(fila.querySelector("[data-celda=estado]"), c.estado);
         fila.querySelector("[data-celda=registrado]").textContent = c.registrado;
-        fila.querySelector("[data-celda=comprado]").textContent = c.comprado;
         fila.querySelector("[data-celda=responsable]").textContent = c.responsable;
         const saque = fila.querySelector("[data-saque]");
         if (saque) saque.disabled = numero(d.valores.stock) <= 0;

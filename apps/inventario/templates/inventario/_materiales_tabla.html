@@ -10,7 +10,7 @@
     <table class="table table-sm align-middle mb-0 planilla-tabla{% if editable %} planilla-editable{% endif %}">
       <colgroup>
         <col class="col-n"><col class="col-cat"><col><col class="col-unidad"><col class="col-num"><col class="col-num"><col class="col-num">
-        <col class="col-estado"><col class="col-fecha"><col class="col-fecha"><col class="col-resp"><col class="col-acc">
+        <col class="col-estado"><col class="col-fecha"><col class="col-comprado"><col class="col-resp"><col class="col-acc">
       </colgroup>
       <thead>
         <tr>
@@ -23,7 +23,7 @@
           <th scope="col" class="text-end">Cantidad a comprar</th>
           <th scope="col" class="text-center">Estado</th>
           <th scope="col" class="text-center" title="Día en que se anotó en el sistema el último movimiento">Registrado</th>
-          <th scope="col" class="text-center" title="Día de la última compra (el de la factura)">Comprado</th>
+          <th scope="col" class="text-center" title="Día de la última compra (el de la factura). Se puede corregir aquí mismo.">Comprado</th>
           <th scope="col" title="Quién hizo el último movimiento">Responsable</th>
           <th scope="col" class="text-center">Acciones</th>
         </tr>
@@ -31,7 +31,7 @@
       <tbody>
         {% for m in planilla %}
         {% if editable and m.activo %}
-        <tr data-fila="{{ m.pk }}" hx-post="{% url 'inventario:planilla_guardar' m.pk %}" hx-trigger="change" hx-include="this" hx-swap="none" hx-sync="this:queue last" hx-disinherit="*">
+        <tr data-fila="{{ m.pk }}" hx-post="{% url 'inventario:planilla_guardar' m.pk %}" hx-trigger="change[target.type!='date'], fechaLista" hx-include="this" hx-swap="none" hx-sync="this:queue last" hx-disinherit="*">
           <td class="text-center">{{ forloop.counter }}<input type="hidden" name="stock_visto" value="{{ m.stock_txt }}"></td>
           <td><input name="categoria" value="{{ m.categoria.nombre }}" list="categorias-bodega" maxlength="80" aria-label="Categoría de {{ m.nombre }}" autocomplete="off"></td>
           <td class="celda-producto">
@@ -51,7 +51,9 @@
           <td class="text-end" data-celda="comprar">{{ m.cantidad_a_comprar|floatformat:"-2" }}</td>
           <td class="text-center planilla-estado estado-{{ m.estado_lista|lower }}" data-celda="estado">{{ m.estado_lista }}</td>
           <td class="text-center text-nowrap" data-celda="registrado">{{ m.ultimo_registro|date:"d/m/Y"|default:"—" }}</td>
-          <td class="text-center text-nowrap" data-celda="comprado">{{ m.ultima_compra|date:"d/m/Y"|default:"—" }}</td>
+          <td data-celda="comprado"><input type="date" name="fecha_compra" value="{{ m.ultima_compra|date:'Y-m-d' }}" min="2000-01-01" max="{{ hoy|date:'Y-m-d' }}"
+                     title="{% if m.ultima_compra %}Día de la última compra: corríjalo si no es el de la factura{% else %}Sin compras: ponga el día en que se compró lo que hay en stock{% endif %}"
+                     aria-label="Fecha de compra de {{ m.nombre }}"><input type="hidden" name="compra" value="{{ m.ultima_compra_id|default:'' }}"></td>
           <td data-celda="responsable">{{ m.ultimo_responsable|default:"—" }}</td>
           <td class="text-nowrap acciones-planilla">
             <button type="button" class="btn btn-sm btn-outline-success" title="Llegó una compra de este producto"
@@ -81,7 +83,7 @@
         </tr>
         {% endif %}
         {% empty %}
-        <tr><td colspan="11" class="text-center text-body-secondary py-4">
+        <tr><td colspan="12" class="text-center text-body-secondary py-4">
           {% if q or categoria or estado %}Ningún producto coincide con el filtro.{% else %}Todavía no hay productos: escríbalos en la fila de abajo o suba el Excel de la lista de útiles.{% endif %}
         </td></tr>
         {% endfor %}
@@ -102,7 +104,9 @@
           </td>
           <td><input name="stock" type="number" min="0" step="any" inputmode="decimal" class="text-end" placeholder="0" aria-label="Stock actual del producto nuevo"></td>
           <td><input name="minimo" type="number" min="0" step="any" inputmode="decimal" class="text-end" placeholder="0" aria-label="Stock mínimo del producto nuevo"></td>
-          <td colspan="4" class="small text-body-secondary">Escriba los datos y pulse Agregar o <kbd>Enter</kbd>.</td>
+          <td colspan="3" class="small text-body-secondary">Escriba los datos y pulse Agregar o <kbd>Enter</kbd>.</td>
+          <td><input type="date" name="fecha_compra" min="2000-01-01" max="{{ hoy|date:'Y-m-d' }}" title="Opcional: el día en que se compró lo que hay en stock" aria-label="Fecha de compra del producto nuevo"></td>
+          <td></td>
           <td class="text-center">
             <button type="button" class="btn btn-sm btn-primary" data-agregar
                     hx-post="{% url 'inventario:planilla_agregar' %}" hx-include="closest tr" hx-swap="none">Agregar</button>
