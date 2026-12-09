@@ -122,6 +122,8 @@ def _validar_fecha_compra(fecha):
 
     if fecha and fecha > timezone.localdate():
         raise forms.ValidationError("La fecha de compra no puede ser futura.")
+    if fecha and fecha.year < 2000:
+        raise forms.ValidationError("Revise el año de la fecha de compra.")
     return fecha
 
 
@@ -195,6 +197,12 @@ class FilaPlanillaForm(forms.Form):
     stock = forms.DecimalField(**_NUMERO_PLANILLA)
     minimo = forms.DecimalField(**_NUMERO_PLANILLA)
     stock_visto = forms.DecimalField(required=False, max_digits=12, decimal_places=2)
+    # Columna «Comprado»: el día de la última compra, que se corrige desde la misma celda.
+    fecha_compra = forms.DateField(required=False, error_messages={"invalid": "Escriba una fecha válida."})
+    compra = forms.IntegerField(required=False)  # la compra que mostraba la pantalla (vacío: todavía no tenía)
+
+    def clean_fecha_compra(self):
+        return _validar_fecha_compra(self.cleaned_data.get("fecha_compra"))
 
 
 class NuevaFilaPlanillaForm(FilaPlanillaForm):

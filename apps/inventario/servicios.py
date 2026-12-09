@@ -155,7 +155,36 @@ def guardar_fila(material: Material, datos: dict, usuario=None) -> Material:
         tipo = Tipo.AJUSTE_POSITIVO if diferencia > 0 else Tipo.AJUSTE_NEGATIVO
         registrar_movimiento(actual, tipo, abs(diferencia), MOTIVO_PLANILLA, usuario)
     actual.refresh_from_db()
+    fechar_ultima_compra(actual, datos.get("fecha_compra"), datos.get("compra"), usuario)
     return actual
+
+
+MOTIVO_FECHA_PLANILLA = "Fecha anotada desde la planilla"
+
+
+def fechar_ultima_compra(material: Material, fecha, compra_id=None, usuario=None):
+    """
+    Columna «Comprado» de la planilla. Si el producto ya tenía compra, corrige su fecha (la que se veía en pantalla).
+    Si no tenía, anota el stock actual como una compra de ese día solo para el historial (no suma al stock).
+    Dejar la celda vacía no borra nada.
+    """
+    if not fecha:
+        return None
+    if compra_id:
+        compra = material.compras.filter(pk=compra_id).first()
+        if compra is None:
+            raise ValidationError({"fecha_compra": "Esa compra ya no existe: recargue la página."})
+        if compra.fecha_compra != fecha:
+            compra.fecha_compra = fecha
+            compra.save(update_fields=["fecha_compra", "actualizado_en"])
+        return compra
+    if material.compras.exists():
+        raise ValidationError({"fecha_compra": "Mientras editaba se registró una compra de este producto: recargue la página."})
+    if material.stock_actual <= 0:
+        raise ValidationError({"fecha_compra": "Para anotar cuándo se compró, primero escriba cuánto hay en stock "
+                                               "(o use el botón Compré)."})
+    return registrar_compra(material, fecha, material.stock_actual, observacion=MOTIVO_FECHA_PLANILLA,
+                            sumar_al_stock=False, usuario=usuario)
 
 
 @transaction.atomic
@@ -163,7 +192,9 @@ def agregar_fila(datos: dict, usuario=None) -> Material:
     """Producto nuevo desde la última fila de la planilla (su stock entra como «Stock inicial»)."""
     material = Material(nombre=_nombre_libre(datos["nombre"]), categoria=_categoria_de(datos["categoria"]),
                         unidad_medida=datos["unidad"], stock_minimo=datos.get("minimo") or 0)
-    return crear_material(material, datos.get("stock") or None, usuario)
+    material = crear_material(material, datos.get("stock") or None, usuario)
+    fechar_ultima_compra(material, datos.get("fecha_compra"), None, usuario)
+    return material
 
 
 @transaction.atomic

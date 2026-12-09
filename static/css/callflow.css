@@ -2194,13 +2194,15 @@ a.enlace-modulo:hover { background: var(--cf-fondo); color: var(--bs-body-color)
 .planilla-titulo-resumen { max-width: 40rem; }
 /* Planilla editable: las celdas parecen de Excel (sin borde propio) y se marcan al enfocarlas. */
 .planilla-utiles .table-responsive { position: relative; }  /* que nada de la tabla se salga del área que se desplaza */
-.planilla-editable { table-layout: fixed; min-width: 69.5rem; }  /* columnas fijas: ~13rem quedan para el producto */
+.planilla-editable { table-layout: fixed; min-width: 77.5rem; }  /* columnas fijas: ~13rem quedan para el producto */
 .planilla-editable .col-n { width: 2rem; }
 .planilla-editable .col-cat { width: 6.6rem; }
 .planilla-editable .col-unidad { width: 6.2rem; }
 .planilla-editable .col-num { width: 4.4rem; }
 .planilla-editable .col-estado { width: 7rem; }
 .planilla-editable .col-fecha { width: 6rem; }
+.planilla-editable .col-comprado { width: 8rem; }
+.planilla-editable input[type=date] { padding: 5px 4px; font-size: .85rem; }
 .planilla-editable .col-resp { width: 6.6rem; }
 .planilla-editable .col-acc { width: 9.6rem; }
 .planilla-editable thead th { font-size: .78rem; line-height: 1.15; white-space: normal; }

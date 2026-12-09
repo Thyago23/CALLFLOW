@@ -610,6 +610,66 @@ class PlanillaEditableTests(BaseInventario):
         self.assertEqual(fila["valores"]["nombre"], "Resma A4 blanca")
         self.assertContains(respuesta, 'id="indicadores-bodega"')  # las cifras se repintan
 
+    def test_fecha_de_compra_se_edita_en_la_planilla(self):
+        """Columna «Comprado»: sin compras anota el stock como compra de historial; con compra corrige su fecha."""
+        from datetime import date, timedelta
+
+        from django.utils import timezone
+
+        pantalla = self.client.get(reverse("inventario:materiales"))
+        self.assertContains(pantalla, 'name="fecha_compra" value=""')
+
+        _, fila = self.guardar(self.resma, fecha_compra="2026-11-03", compra="")
+        self.assertTrue(fila["ok"], fila)
+        compra = self.resma.compras.get()
+        self.assertEqual((compra.fecha_compra, compra.cantidad, compra.movimiento_id, compra.observacion),
+                         (date(2026, 11, 3), 20, None, servicios.MOTIVO_FECHA_PLANILLA))
+        self.assertEqual(self.resma.movimientos.count(), 1)  # no suma al stock
+        self.assertEqual((fila["valores"]["fecha_compra"], fila["valores"]["compra"]), ("2026-11-03", compra.pk))
+        self.assertIn("fecha_compra", fila["corregir"])
+
+        _, fila = self.guardar(self.resma, fecha_compra="2026-11-05", compra=str(compra.pk))
+        self.assertTrue(fila["ok"], fila)
+        compra.refresh_from_db()
+        self.assertEqual(compra.fecha_compra, date(2026, 11, 5))
+        self.assertEqual(self.resma.compras.count(), 1)
+
+        # Vacía no borra; futura o con año mal escrito no se guarda.
+        _, fila = self.guardar(self.resma, fecha_compra="", compra=str(compra.pk))
+        self.assertTrue(fila["ok"])
+        manana = timezone.localdate() + timedelta(days=1)
+        _, fila = self.guardar(self.resma, fecha_compra=manana.isoformat(), compra=str(compra.pk))
+        self.assertIn("futura", fila["errores"]["fecha_compra"])
+        _, fila = self.guardar(self.resma, fecha_compra="0002-11-05", compra=str(compra.pk))
+        self.assertIn("año", fila["errores"]["fecha_compra"])
+        compra.refresh_from_db()
+        self.assertEqual(compra.fecha_compra, date(2026, 11, 5))
+
+    def test_fecha_de_compra_sin_stock_o_con_compra_nueva(self):
+        vacio = self.material("Clips", inicial=None)
+        _, fila = self.guardar(vacio, fecha_compra="2026-11-03", compra="")
+        self.assertIn("cuánto hay en stock", fila["errores"]["fecha_compra"])
+        self.assertFalse(vacio.compras.exists())
+        # Stock y fecha en el mismo envío: primero entra el stock y con eso se anota la compra.
+        _, fila = self.guardar(vacio, stock="7", fecha_compra="2026-11-03", compra="")
+        self.assertTrue(fila["ok"], fila)
+        self.assertEqual(vacio.compras.get().cantidad, 7)
+        # Otra persona registró una compra mientras tanto: no se duplica.
+        vacio.refresh_from_db()
+        _, fila = self.guardar(vacio, fecha_compra="2026-11-04", compra="")
+        self.assertIn("recargue", fila["errores"]["fecha_compra"])
+        self.assertEqual(vacio.compras.count(), 1)
+
+    def test_producto_nuevo_con_fecha_de_compra(self):
+        import json
+
+        r = self.client.post(reverse("inventario:planilla_agregar"),
+                             {"categoria": "Papelería", "nombre": "Sobres", "unidad": "UNIDAD", "stock": "12", "minimo": "2",
+                              "fecha_compra": "2026-11-20"}, HTTP_HX_REQUEST="true")
+        self.assertTrue(json.loads(r.headers["HX-Trigger"])["planillaNueva"]["ok"])
+        sobres = Material.objects.get(nombre="Sobres")
+        self.assertEqual((sobres.stock_actual, sobres.compras.get().fecha_compra.isoformat()), (12, "2026-11-20"))
+
     def test_sin_cambio_de_stock_no_hay_movimiento(self):
         self.guardar(self.resma, minimo="3")
         self.assertEqual(self.resma.movimientos.count(), 1)  # solo el stock inicial
@@ -689,7 +749,7 @@ class PlanillaEditableTests(BaseInventario):
         fila = next(m for m in planilla.context["materiales"] if m.pk == self.resma.pk)
         self.assertEqual(fila.ultima_compra, hace_diez)
         self.assertEqual(timezone.localtime(fila.ultimo_registro).date(), timezone.localdate())
-        self.assertContains(planilla, f'data-celda="comprado">{hace_diez:%d/%m/%Y}<')
+        self.assertContains(planilla, f'name="fecha_compra" value="{hace_diez.isoformat()}"')
         self.assertContains(planilla, f'data-celda="registrado">{timezone.localdate():%d/%m/%Y}<')
         historial = self.client.get(reverse("inventario:movimientos"))
         self.assertContains(historial, f"data-comprado>{hace_diez:%d/%m/%Y}<")
