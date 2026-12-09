@@ -10,7 +10,7 @@
     <table class="table table-sm align-middle mb-0 planilla-tabla{% if editable %} planilla-editable{% endif %}">
       <colgroup>
         <col class="col-n"><col class="col-cat"><col><col class="col-unidad"><col class="col-num"><col class="col-num"><col class="col-num">
-        <col class="col-estado"><col class="col-fecha"><col class="col-resp"><col class="col-acc">
+        <col class="col-estado"><col class="col-fecha"><col class="col-fecha"><col class="col-resp"><col class="col-acc">
       </colgroup>
       <thead>
         <tr>
@@ -22,7 +22,8 @@
           <th scope="col" class="text-end">Stock mínimo</th>
           <th scope="col" class="text-end">Cantidad a comprar</th>
           <th scope="col" class="text-center">Estado</th>
-          <th scope="col" class="text-center" title="Fecha del último movimiento">Fecha</th>
+          <th scope="col" class="text-center" title="Día en que se anotó en el sistema el último movimiento">Registrado</th>
+          <th scope="col" class="text-center" title="Día de la última compra (el de la factura)">Comprado</th>
           <th scope="col" title="Quién hizo el último movimiento">Responsable</th>
           <th scope="col" class="text-center">Acciones</th>
         </tr>
@@ -49,7 +50,8 @@
           <td><input name="minimo" type="number" min="0" step="any" inputmode="decimal" class="text-end" value="{{ m.minimo_txt }}" aria-label="Stock mínimo de {{ m.nombre }}"></td>
           <td class="text-end" data-celda="comprar">{{ m.cantidad_a_comprar|floatformat:"-2" }}</td>
           <td class="text-center planilla-estado estado-{{ m.estado_lista|lower }}" data-celda="estado">{{ m.estado_lista }}</td>
-          <td class="text-center text-nowrap" data-celda="fecha">{{ m.ultimo_fecha|date:"d/m/Y"|default:"—" }}</td>
+          <td class="text-center text-nowrap" data-celda="registrado">{{ m.ultimo_registro|date:"d/m/Y"|default:"—" }}</td>
+          <td class="text-center text-nowrap" data-celda="comprado">{{ m.ultima_compra|date:"d/m/Y"|default:"—" }}</td>
           <td data-celda="responsable">{{ m.ultimo_responsable|default:"—" }}</td>
           <td class="text-nowrap acciones-planilla">
             <button type="button" class="btn btn-sm btn-outline-success" title="Llegó una compra de este producto"
@@ -71,7 +73,8 @@
           <td class="text-end">{{ m.stock_minimo|floatformat:"-2" }}</td>
           <td class="text-end">{{ m.cantidad_a_comprar|floatformat:"-2" }}</td>
           <td class="text-center planilla-estado estado-{{ m.estado_lista|lower }}">{{ m.estado_lista }}</td>
-          <td class="text-center text-nowrap">{{ m.ultimo_fecha|date:"d/m/Y"|default:"—" }}</td>
+          <td class="text-center text-nowrap">{{ m.ultimo_registro|date:"d/m/Y"|default:"—" }}</td>
+          <td class="text-center text-nowrap">{{ m.ultima_compra|date:"d/m/Y"|default:"—" }}</td>
           <td>{{ m.ultimo_responsable|default:"—" }}</td>
           <td class="text-center text-nowrap"><a class="btn btn-sm btn-link" href="{% url 'inventario:material_detalle' m.pk %}">{% if m.activo %}Ver{% else %}Reactivar…{% endif %}</a>
             {% if perms.inventario.delete_material %}{% include "inventario/_boton_eliminar.html" %}{% endif %}</td>

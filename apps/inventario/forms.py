@@ -110,6 +110,13 @@ class CargarListaForm(FormularioEstilizado, forms.Form):
 _FECHA = forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
 
 
+def _limitar_a_hoy(form):
+    """El calendario del navegador no deja elegir días futuros."""
+    from django.utils import timezone
+
+    form.fields["fecha_compra"].widget.attrs["max"] = timezone.localdate().isoformat()
+
+
 def _validar_fecha_compra(fecha):
     from django.utils import timezone
 
@@ -122,7 +129,7 @@ class CompraForm(FormularioEstilizado, forms.Form):
     """Registrar la compra (pedido) de un suministro."""
 
     material = forms.ModelChoiceField(label="Material", queryset=Material.objects.none(), empty_label="Seleccione…")
-    fecha_compra = forms.DateField(label="Fecha de compra", widget=_FECHA)
+    fecha_compra = forms.DateField(label="¿Cuándo se compró?", widget=_FECHA)
     cantidad = forms.DecimalField(label="Cantidad comprada", **_CANTIDAD,
                                   widget=forms.NumberInput(attrs={"inputmode": "decimal", "step": "any", "min": "0"}))
     proveedor = forms.CharField(label="Proveedor", required=False, max_length=120,
@@ -138,6 +145,7 @@ class CompraForm(FormularioEstilizado, forms.Form):
         self.fields["material"].queryset = Material.objects.filter(activo=True).select_related("categoria").order_by("nombre")
         self.fields["material"].label_from_instance = lambda m: f"{m.nombre} ({m.codigo})"
         _estilizar(self)
+        _limitar_a_hoy(self)
         self.fields["material"].widget.attrs["class"] = "form-select"
         self.fields["sumar_al_stock"].widget.attrs["class"] = "form-check-input"
 
@@ -151,7 +159,7 @@ class CompraEditarForm(FormularioEstilizado, forms.ModelForm):
     class Meta:
         model = CompraSuministro
         fields = ["fecha_compra", "cantidad", "proveedor", "observacion"]
-        labels = {"fecha_compra": "Fecha de compra", "cantidad": "Cantidad comprada", "proveedor": "Proveedor",
+        labels = {"fecha_compra": "¿Cuándo se compró?", "cantidad": "Cantidad comprada", "proveedor": "Proveedor",
                   "observacion": "Observación"}
         widgets = {"fecha_compra": _FECHA}
 
@@ -160,6 +168,7 @@ class CompraEditarForm(FormularioEstilizado, forms.ModelForm):
         if self.instance.movimiento_id:  # su entrada ya está en el libro de movimientos, que no se edita
             del self.fields["cantidad"]
         _estilizar(self)
+        _limitar_a_hoy(self)
 
     def clean_fecha_compra(self):
         return _validar_fecha_compra(self.cleaned_data.get("fecha_compra"))
@@ -202,13 +211,14 @@ class CompraRapidaForm(FormularioEstilizado, forms.Form):
 
     cantidad = forms.DecimalField(label="Cantidad comprada", **_CANTIDAD,
                                   widget=forms.NumberInput(attrs={"inputmode": "decimal", "step": "any", "min": "0"}))
-    fecha_compra = forms.DateField(label="Fecha de compra", widget=_FECHA)
+    fecha_compra = forms.DateField(label="¿Cuándo se compró?", widget=_FECHA)
     proveedor = forms.CharField(label="Proveedor (opcional)", required=False, max_length=120,
                                 widget=forms.TextInput(attrs={"autocomplete": "off"}))
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         _estilizar(self)
+        _limitar_a_hoy(self)
 
     def clean_fecha_compra(self):
         return _validar_fecha_compra(self.cleaned_data.get("fecha_compra"))

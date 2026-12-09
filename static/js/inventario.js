@@ -1,5 +1,5 @@
 /* Bodega (inventario): planilla editable, ventana rápida de movimientos y ayudas del formulario
-   (− / + en la cantidad, atajos, motivos sugeridos y vista previa del stock que quedará). */
+   (− / + en la cantidad, atajos, motivos sugeridos, vista previa del stock que quedará y fecha de compra). */
 (function () {
   "use strict";
   const SUMAN = ["ENTRADA", "AJUSTE_POSITIVO"];
@@ -79,7 +79,61 @@
     actualizar(form);
   }
 
+  // ------------------------------------------------------------------ fecha de compra (Hoy, Ayer… y la fecha en palabras)
+  function dosCifras(n) { return (n < 10 ? "0" : "") + n; }
+  function iso(d) { return d.getFullYear() + "-" + dosCifras(d.getMonth() + 1) + "-" + dosCifras(d.getDate()); }
+  function hoy() { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
+
+  function describirFecha(caja) {
+    const campo = caja.querySelector("input[type=date]");
+    const texto = caja.querySelector("[data-fecha-texto]");
+    if (!campo || !texto) return;
+    let dias = null;
+    texto.classList.remove("text-danger", "text-warning-emphasis");
+    if (!campo.value) {
+      texto.textContent = "Elija el día en que se compró (el de la factura).";
+    } else {
+      const p = campo.value.split("-").map(Number);
+      const fecha = new Date(p[0], p[1] - 1, p[2]);
+      dias = Math.round((hoy() - fecha) / 86400000);
+      const larga = fecha.toLocaleDateString("es-EC", {weekday: "long", day: "numeric", month: "long", year: "numeric"});
+      if (dias < 0) {
+        texto.textContent = "El " + larga + " todavía no llega: la fecha de compra no puede ser futura.";
+        texto.classList.add("text-danger");
+      } else if (dias === 0) {
+        texto.textContent = "Compra de hoy, " + larga + ". Si se compró otro día, cámbielo aquí: así se calcula bien cuánto dura.";
+        texto.classList.add("text-warning-emphasis");
+      } else {
+        texto.textContent = "Compra del " + larga + " (" + (dias === 1 ? "ayer" : "hace " + dias + " días") + ").";
+      }
+    }
+    caja.querySelectorAll("[data-dias-atras]").forEach(function (b) {
+      const elegido = dias !== null && Number(b.dataset.diasAtras) === dias;
+      b.classList.toggle("active", elegido);
+      b.setAttribute("aria-pressed", elegido ? "true" : "false");
+    });
+  }
+
+  document.addEventListener("click", function (e) {
+    const boton = e.target.closest && e.target.closest("[data-fecha-compra] [data-dias-atras]");
+    if (!boton) return;
+    const caja = boton.closest("[data-fecha-compra]");
+    const campo = caja.querySelector("input[type=date]");
+    const fecha = hoy();
+    fecha.setDate(fecha.getDate() - Number(boton.dataset.diasAtras));
+    campo.value = iso(fecha);
+    campo.classList.remove("is-invalid");
+    describirFecha(caja);
+  });
+  ["input", "change"].forEach(function (evento) {
+    document.addEventListener(evento, function (e) {
+      const caja = e.target.closest && e.target.closest("[data-fecha-compra]");
+      if (caja) describirFecha(caja);
+    });
+  });
+
   function preparar(raiz) {
+    (raiz || document).querySelectorAll("[data-fecha-compra]").forEach(describirFecha);
     (raiz || document).querySelectorAll("form[data-movimiento]").forEach(function (form) {
       const select = form.querySelector("select[name=material]");
       if (select) elegirMaterial(form, select); else actualizar(form);
@@ -221,7 +275,8 @@
         const c = d.calculado;
         fila.querySelector("[data-celda=comprar]").textContent = c.comprar;
         pintarEstado(fila.querySelector("[data-celda=estado]"), c.estado);
-        fila.querySelector("[data-celda=fecha]").textContent = c.fecha;
+        fila.querySelector("[data-celda=registrado]").textContent = c.registrado;
+        fila.querySelector("[data-celda=comprado]").textContent = c.comprado;
         fila.querySelector("[data-celda=responsable]").textContent = c.responsable;
         const saque = fila.querySelector("[data-saque]");
         if (saque) saque.disabled = numero(d.valores.stock) <= 0;

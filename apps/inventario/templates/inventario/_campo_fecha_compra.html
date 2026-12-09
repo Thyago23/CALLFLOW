@@ -1,0 +1,13 @@
+{# Fecha de compra con atajos (Hoy, Ayer…) y la fecha escrita en palabras, para no dejar la de hoy por descuido. inventario.js la anima. #}
+<div class="mb-3" data-fecha-compra>
+  <label class="form-label" for="{{ campo.id_for_label }}">{{ campo.label }}{% if campo.field.required %} <span class="text-danger" aria-hidden="true">*</span>{% endif %}</label>
+  {{ campo }}
+  {% for error in campo.errors %}<div class="invalid-feedback">{{ error }}</div>{% endfor %}
+  <div class="d-flex flex-wrap gap-1 mt-2" role="group" aria-label="Elegir la fecha rápido">
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-dias-atras="0">Hoy</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-dias-atras="1">Ayer</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-dias-atras="2">Anteayer</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" data-dias-atras="7">Hace una semana</button>
+  </div>
+  <div class="form-text" data-fecha-texto aria-live="polite">Ponga el día en que se compró (el de la factura), no el día en que lo anota.</div>
+</div>

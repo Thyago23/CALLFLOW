@@ -571,7 +571,8 @@ class PlanillaTests(BaseInventario):
         self.assertContains(respuesta, 'estado-agotado" data-celda="estado">AGOTADO')
         grapas = next(m for m in respuesta.context["planilla"] if m.nombre == "Grapas")
         self.assertEqual(grapas.ultimo_responsable, "gabo.admin")  # hizo la entrada «Stock inicial»
-        self.assertIsNotNone(grapas.ultimo_fecha)
+        self.assertIsNotNone(grapas.ultimo_registro)
+        self.assertIsNone(grapas.ultima_compra)
         self.assertEqual(respuesta.context["resumen_categorias"],
                          [{"categoria": "Papelería", "total": 2, "reabastecer": 1, "agotados": 1}])
 
@@ -667,6 +668,34 @@ class PlanillaEditableTests(BaseInventario):
         self.assertEqual(self.resma.stock_actual, 30)
         self.assertEqual(self.resma.compras.get().proveedor, "Papelería Popular")
         self.assertRedirects(self.client.get(url), reverse("inventario:compra_crear") + f"?material={self.resma.pk}")
+
+    def test_compre_con_fecha_pasada_muestra_el_dia_de_la_compra(self):
+        """La entrada se anota hoy, pero la planilla y el historial muestran el día en que se compró."""
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        hace_diez = timezone.localdate() - timedelta(days=10)
+        url = reverse("inventario:compra_rapida", args=[self.resma.pk])
+        ventana = self.client.get(url, HTTP_HX_REQUEST="true")
+        self.assertContains(ventana, f'max="{timezone.localdate().isoformat()}"')
+        self.assertContains(ventana, "data-dias-atras")
+        hecho = self.client.post(url, {"cantidad": "4", "fecha_compra": hace_diez.isoformat(), "proveedor": ""},
+                                 HTTP_HX_REQUEST="true")
+        self.assertContains(hecho, f"Compra del {hace_diez:%d/%m/%Y}")
+        self.assertEqual(self.resma.compras.get().fecha_compra, hace_diez)
+
+        planilla = self.client.get(reverse("inventario:materiales"))
+        fila = next(m for m in planilla.context["materiales"] if m.pk == self.resma.pk)
+        self.assertEqual(fila.ultima_compra, hace_diez)
+        self.assertEqual(timezone.localtime(fila.ultimo_registro).date(), timezone.localdate())
+        self.assertContains(planilla, f'data-celda="comprado">{hace_diez:%d/%m/%Y}<')
+        self.assertContains(planilla, f'data-celda="registrado">{timezone.localdate():%d/%m/%Y}<')
+        historial = self.client.get(reverse("inventario:movimientos"))
+        self.assertContains(historial, f"data-comprado>{hace_diez:%d/%m/%Y}<")
+        self.assertContains(historial, f"{timezone.localdate():%d/%m/%Y} ")
+        ficha = self.client.get(reverse("inventario:material_detalle", args=[self.resma.pk]))
+        self.assertContains(ficha, "Registrado")
 
     def test_pantalla_y_filtros(self):
         self.material("Clips", minimo=2, inicial=D("1"))
