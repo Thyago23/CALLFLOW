@@ -13,7 +13,7 @@
     {% for error in form.non_field_errors %}<div class="alert alert-danger py-2">{{ error }}</div>{% endfor %}
     <div class="row">
       <div class="col-sm-6">{% include "_campo.html" with campo=form.cantidad %}</div>
-      <div class="col-sm-6">{% include "_campo.html" with campo=form.fecha_compra %}</div>
+      <div class="col-12">{% include "inventario/_campo_fecha_compra.html" with campo=form.fecha_compra %}</div>
       <div class="col-12">{% include "_campo.html" with campo=form.proveedor %}</div>
     </div>
     <p class="small text-body-secondary mb-0">Se suma al stock y queda como el nuevo pedido: así se sabe cuánto duró la compra anterior.</p>

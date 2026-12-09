@@ -99,7 +99,8 @@ def _datos_fila(m) -> dict:
         "valores": {"categoria": m.categoria.nombre, "nombre": m.nombre, "unidad": m.unidad_medida,
                     "stock": _numero(m.stock_actual), "minimo": _numero(m.stock_minimo), "stock_visto": _numero(m.stock_actual)},
         "calculado": {"comprar": _numero(m.cantidad_a_comprar), "estado": m.estado_lista,
-                      "fecha": timezone.localtime(m.ultimo_fecha).strftime("%d/%m/%Y") if m.ultimo_fecha else "—",
+                      "registrado": timezone.localtime(m.ultimo_registro).strftime("%d/%m/%Y") if m.ultimo_registro else "—",
+                      "comprado": m.ultima_compra.strftime("%d/%m/%Y") if m.ultima_compra else "—",
                       "responsable": m.ultimo_responsable or "—"},
     }
 
@@ -170,12 +171,17 @@ def planilla_agregar(request):
 
 
 def _con_ultimo_movimiento(qs) -> list:
-    """Agrega a cada material la fecha y el responsable de su último movimiento (columnas Fecha y Responsable de la planilla)."""
+    """
+    Agrega a cada material las columnas Registrado, Comprado y Responsable de la planilla: cuándo se anotó su último
+    movimiento en el sistema, el día de su última compra (el de la factura) y quién hizo ese último movimiento.
+    """
     from django.contrib.auth import get_user_model
     from django.db.models import OuterRef, Subquery
 
     ultimo = MovimientoInventario.objects.filter(material=OuterRef("pk")).order_by("-fecha", "-pk")
-    materiales = list(qs.annotate(ultimo_fecha=Subquery(ultimo.values("fecha")[:1]),
+    compra = CompraSuministro.objects.filter(material=OuterRef("pk")).order_by("-fecha_compra", "-pk")
+    materiales = list(qs.annotate(ultimo_registro=Subquery(ultimo.values("fecha")[:1]),
+                                  ultima_compra=Subquery(compra.values("fecha_compra")[:1]),
                                   ultimo_responsable_id=Subquery(ultimo.values("responsable")[:1])))
     ids = {m.ultimo_responsable_id for m in materiales if m.ultimo_responsable_id}
     nombres = {u.pk: u.get_full_name() or u.get_username() for u in get_user_model().objects.filter(pk__in=ids)}
@@ -242,7 +248,7 @@ def material_editar(request, pk):
 @permission_required("inventario.view_material", raise_exception=True)
 def material_detalle(request, pk):
     material = get_object_or_404(Material.objects.select_related("categoria"), pk=pk)
-    movimientos = material.movimientos.select_related("responsable").order_by("-fecha", "-pk")[:200]
+    movimientos = material.movimientos.select_related("responsable", "compra").order_by("-fecha", "-pk")[:200]
     return render(request, "inventario/material_detalle.html", {
         "material": material, "movimientos": movimientos, "duracion": duracion.duracion_de(material)})
 
@@ -280,7 +286,7 @@ def material_eliminar(request, pk):
 @permission_required("inventario.view_movimientoinventario", raise_exception=True)
 def movimientos(request):
     """Historial de movimientos con filtros por tipo, material y fechas."""
-    qs = MovimientoInventario.objects.select_related("material", "responsable").order_by("-fecha", "-pk")
+    qs = MovimientoInventario.objects.select_related("material", "responsable", "compra").order_by("-fecha", "-pk")
     tipo = request.GET.get("tipo", "")
     if tipo in MovimientoInventario.Tipo.values:
         qs = qs.filter(tipo=tipo)

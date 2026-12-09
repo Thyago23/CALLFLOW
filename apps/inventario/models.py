@@ -2,6 +2,7 @@
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.exceptions import ObjectDoesNotExist
 from django.db import models
 from django.db.models import Q
 from django.db.models.functions import Now
@@ -158,6 +159,14 @@ class MovimientoInventario(models.Model):
 
     def __str__(self):
         return f"{self.get_tipo_display()} {self.cantidad} · {self.material}"
+
+    @property
+    def dia_compra(self):
+        """Si es la entrada de una compra, el día de la compra (puede ser anterior al día en que se anotó)."""
+        try:
+            return self.compra.fecha_compra
+        except ObjectDoesNotExist:
+            return None
 
 
 class CompraSuministro(ModeloBase):
