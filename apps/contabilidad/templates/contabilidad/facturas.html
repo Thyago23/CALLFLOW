@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% load humanize_cf %}
+{% block titulo %}Facturación · {{ request.empresa }}{% endblock %}
+{% block contenido %}
+{% include "contabilidad/_subnav.html" %}
+<div class="d-flex flex-wrap justify-content-end align-items-center gap-2 mb-3">
+  {% if perms.contabilidad.add_factura %}
+  <a class="btn btn-primary" href="{% url 'contabilidad:factura_crear' %}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo comprobante</a>
+  {% endif %}
+</div>
+
+<div class="row g-3 mb-3">
+  <div class="col-6 col-lg-3"><div class="card h-100"><div class="card-body py-2">
+    <div class="small text-body-secondary">Vendido ({{ totales.n }} comprobante{{ totales.n|pluralize }})</div>
+    <div class="h5 mb-0">$ {{ totales.vendido|dinero }}</div></div></div></div>
+  <div class="col-6 col-lg-3"><div class="card h-100"><div class="card-body py-2">
+    <div class="small text-body-secondary">Cobrado</div>
+    <div class="h5 mb-0 text-success-emphasis">$ {{ totales.cobrado|dinero }}</div></div></div></div>
+  <div class="col-6 col-lg-3"><div class="card h-100"><div class="card-body py-2">
+    <div class="small text-body-secondary">Por cobrar</div>
+    <div class="h5 mb-0 {% if totales.pendiente > 0 %}text-danger-emphasis{% endif %}">$ {{ totales.pendiente|dinero }}</div></div></div></div>
+  <div class="col-6 col-lg-3"><div class="card h-100"><div class="card-body py-2 small">
+    {% for etiqueta, valor in totales.por_tipo %}<div class="d-flex justify-content-between gap-2"><span class="text-body-secondary">{{ etiqueta }}</span><span class="text-nowrap">$ {{ valor|dinero }}</span></div>{% endfor %}
+    <div class="text-body-secondary" style="font-size:.75rem">Vendido sin IVA</div></div></div></div>
+</div>
+
+<form class="row g-2 mb-3" method="get" role="search">
+  <div class="col-md-3"><label class="visually-hidden" for="q">Buscar</label><input id="q" type="search" name="q" value="{{ q }}" class="form-control" placeholder="N.º, cliente, cédula o lo que compró"></div>
+  <div class="col-sm-6 col-md-2"><label class="visually-hidden" for="estado">Estado</label>
+    <select id="estado" name="estado" class="form-select"><option value="">Todos</option>
+      <option value="pendientes" {% if estado == 'pendientes' %}selected{% endif %}>Con saldo pendiente</option>
+      <option value="pagadas" {% if estado == 'pagadas' %}selected{% endif %}>Pagados</option>
+      <option value="anuladas" {% if estado == 'anuladas' %}selected{% endif %}>Anulados</option></select></div>
+  <div class="col-sm-6 col-md-2"><label class="visually-hidden" for="tipo">Qué compró</label>
+    <select id="tipo" name="tipo" class="form-select"><option value="">Todo lo vendido</option>{% for v, e in tipos %}<option value="{{ v }}" {% if v == tipo %}selected{% endif %}>{{ e }}</option>{% endfor %}</select></div>
+  <div class="col-6 col-md-2"><label class="visually-hidden" for="desde">Desde</label><input id="desde" type="date" name="desde" value="{{ desde|date:'Y-m-d' }}" class="form-control" title="Desde"></div>
+  <div class="col-6 col-md-2"><label class="visually-hidden" for="hasta">Hasta</label><input id="hasta" type="date" name="hasta" value="{{ hasta|date:'Y-m-d' }}" class="form-control" title="Hasta"></div>
+  <div class="col-md-1"><button class="btn btn-outline-primary w-100" type="submit">Filtrar</button></div>
+</form>
+
+<div class="card"><div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0">
+  <thead><tr>
+    <th scope="col">N.º</th><th scope="col">Fecha</th><th scope="col">Cliente</th><th scope="col" class="d-none d-lg-table-cell">Asesor</th>
+    <th scope="col" class="text-end">Total</th><th scope="col" class="text-end">Pendiente</th><th scope="col">Estado</th>
+  </tr></thead>
+  <tbody>
+  {% for f in facturas %}
+    <tr class="{% if f.anulada %}text-body-secondary{% endif %}">
+      <td class="font-monospace text-nowrap"><a href="{% url 'contabilidad:factura_detalle' f.pk %}">{{ f.numero_texto }}</a></td>
+      <td class="text-nowrap">{{ f.fecha|date:"d/m/Y" }}</td>
+      <td>{{ f.cliente.nombres }}<div class="small text-body-secondary">{{ f.cliente.identificacion }}</div></td>
+      <td class="d-none d-lg-table-cell small">{{ f.vendedor.get_full_name|default:f.vendedor|default:"—" }}</td>
+      <td class="text-end text-nowrap fw-semibold {% if f.anulada %}text-decoration-line-through{% endif %}">$ {{ f.total|dinero }}</td>
+      <td class="text-end text-nowrap">{% if f.anulada %}—{% elif f.saldo_pendiente > 0 %}<span class="text-danger-emphasis">$ {{ f.saldo_pendiente|dinero }}</span>{% else %}<span class="text-success-emphasis">$ 0,00</span>{% endif %}</td>
+      <td>{% if f.anulada %}<span class="badge text-bg-secondary">Anulado</span>
+        {% elif f.saldo_pendiente <= 0 %}<span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">Pagado</span>
+        {% elif f.cobrado_total > 0 %}<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Abonado</span>
+        {% else %}<span class="badge bg-danger-subtle text-danger-emphasis border border-danger-subtle">Por cobrar</span>{% endif %}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="7" class="text-center text-body-secondary py-4">Todavía no hay comprobantes{% if q or estado or tipo or desde or hasta %} con estos filtros{% endif %}.</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div></div>
+{% endblock %}

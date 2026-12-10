@@ -14,7 +14,7 @@ from . import balance_inicial, libros_excel, servicios
 from .empresa import con_empresa
 from .forms import (ActivoFijoForm, AsientoForm, CuentaContableForm, CuentaFinancieraForm, LineaFormSet, MotivoForm,
                     MovimientoForm, TraspasoForm, iniciales_de_lineas, terceros_de)
-from .models import ActivoFijo, Asiento, CuentaContable, CuentaFinanciera, Empresa, MovimientoFinanciero
+from .models import ActivoFijo, Asiento, CuentaContable, CuentaFinanciera, Empresa, Factura, MovimientoFinanciero
 
 
 def _rango(request):
@@ -409,6 +409,7 @@ def asiento_detalle(request, pk):
         "asiento": asiento, "lineas": lineas, "debe": debe, "haber": haber, "diferencia": debe - haber,
         "cuentas_mayor": servicios.cuentas_del_asiento(asiento),
         "movimientos": asiento.movimientos.select_related("cuenta"),
+        "factura": Factura.objects.filter(asiento=asiento).select_related("cliente").first(),
         "seccion": "saldos" if asiento.tipo == Asiento.Tipo.APERTURA else "diario", "motivo_form": MotivoForm()})
 
 

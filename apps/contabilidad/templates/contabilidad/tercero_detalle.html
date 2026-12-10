@@ -13,6 +13,7 @@
   </div>
   <div class="d-flex flex-wrap gap-2">
     {% if es_cliente %}
+      {% if perms.contabilidad.add_factura and tercero.activo %}<a class="btn btn-primary" href="{% url 'contabilidad:factura_crear' %}?cliente={{ tercero.pk }}"><i class="bi bi-receipt me-1" aria-hidden="true"></i>Nuevo comprobante</a>{% endif %}
       {% if perms.contabilidad.add_movimientofinanciero %}<a class="btn btn-success" href="{% url 'contabilidad:movimiento_crear' %}?cliente={{ tercero.pk }}&tipo=DEPOSITO"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Registrar cobro</a>{% endif %}
       {% if perms.contabilidad.change_cliente %}<a class="btn btn-outline-secondary" href="{% url 'crm:cliente_editar' tercero.pk %}"><i class="bi bi-pencil me-1" aria-hidden="true"></i>Editar</a>{% endif %}
     {% else %}
@@ -20,6 +21,25 @@
     {% endif %}
   </div>
 </div>
+{% if facturas is not None %}
+<h3 class="h6"><i class="bi bi-bag-check me-1" aria-hidden="true"></i>Compras (comprobantes de venta)</h3>
+<div class="card mb-3"><div class="table-responsive"><table class="table table-sm align-middle mb-0">
+  <thead><tr><th scope="col">N.º</th><th scope="col">Fecha</th><th scope="col">Qué compró</th><th scope="col" class="text-end">Total</th><th scope="col" class="text-end">Pendiente</th></tr></thead>
+  <tbody>
+  {% for f in facturas %}
+    <tr class="{% if f.anulada %}text-body-secondary text-decoration-line-through{% endif %}">
+      <td class="font-monospace"><a href="{% url 'contabilidad:factura_detalle' f.pk %}">{{ f.numero_texto }}</a></td>
+      <td class="text-nowrap">{{ f.fecha|date:"d/m/Y" }}</td>
+      <td class="small">{% for l in f.lineas.all %}{{ l.descripcion }}{% if not forloop.last %} · {% endif %}{% endfor %}</td>
+      <td class="text-end text-nowrap fw-semibold">$ {{ f.total|dinero }}</td>
+      <td class="text-end text-nowrap">{% if f.anulada %}anulado{% elif f.saldo_pendiente > 0 %}<span class="text-danger-emphasis">$ {{ f.saldo_pendiente|dinero }}</span>{% else %}<span class="text-success-emphasis">pagado</span>{% endif %}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="5" class="text-center text-body-secondary py-3">Todavía no tiene comprobantes de venta.</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div></div>
+{% endif %}
 <div class="row g-3 mb-3">
   <div class="col-lg-4"><div class="card h-100"><div class="card-body">
     <dl class="row small mb-0">

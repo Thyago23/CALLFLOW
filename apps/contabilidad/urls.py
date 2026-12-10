@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import views, views_facturas
 
 app_name = "contabilidad"
 
@@ -18,6 +18,13 @@ urlpatterns = [
     path("movimientos/<int:pk>/anular/", views.movimiento_anular, name="movimiento_anular"),
     path("movimientos/<int:pk>/conciliar/", views.movimiento_conciliar, name="movimiento_conciliar"),
     path("movimientos/<int:pk>/soporte/", views.movimiento_soporte, name="movimiento_soporte"),
+    # Facturación (comprobantes de venta internos)
+    path("facturas/", views_facturas.facturas, name="facturas"),
+    path("facturas/nueva/", views_facturas.factura_crear, name="factura_crear"),
+    path("facturas/<int:pk>/", views_facturas.factura_detalle, name="factura_detalle"),
+    path("facturas/<int:pk>/imprimir/", views_facturas.factura_imprimir, name="factura_imprimir"),
+    path("facturas/<int:pk>/cobrar/", views_facturas.factura_cobrar, name="factura_cobrar"),
+    path("facturas/<int:pk>/anular/", views_facturas.factura_anular, name="factura_anular"),
     # Plan de cuentas
     path("plan/", views.plan_cuentas, name="plan_cuentas"),
     path("plan/nueva/", views.cuenta_crear, name="cuenta_crear"),

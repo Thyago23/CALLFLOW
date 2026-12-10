@@ -2,8 +2,8 @@
 {# Cabecera del módulo: título, empresa activa (Multivisas / T&T) y pestañas. `crm` = pestañas de clientes y leads. #}
 <div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-3">
   <div>
-    <h1 class="h3 mb-0">{% if crm %}Clientes y leads{% else %}Contabilidad{% endif %}</h1>
-    <p class="text-body-secondary small mb-0">{% if crm %}Leads de visas y paquetes, su seguimiento, clientes y proveedores.{% else %}Caja y bancos, libro diario y balance. Sin conexión al SRI.{% endif %}</p>
+    <h1 class="h3 mb-0">{% if crm %}Clientes y leads{% elif seccion == 'facturas' %}Facturación{% else %}Contabilidad{% endif %}</h1>
+    <p class="text-body-secondary small mb-0">{% if crm %}Leads de visas y paquetes, su seguimiento, clientes y proveedores.{% elif seccion == 'facturas' %}Lo que compra cada cliente y lo que ha pagado. Comprobantes internos, sin conexión al SRI.{% else %}Caja y bancos, libro diario y balance. Sin conexión al SRI.{% endif %}</p>
   </div>
   {% empresas_activas as lista_empresas %}
   <form method="post" action="{% url 'contabilidad:cambiar_empresa' %}" class="d-flex align-items-center gap-2 selector-empresa">
@@ -15,6 +15,7 @@
     <noscript><button type="submit" class="btn btn-outline-secondary">Cambiar</button></noscript>
   </form>
 </div>
+{% if seccion != 'facturas' %}
 <ul class="nav nav-underline mb-4 subnav-modulo">
   {% if crm %}
   <li class="nav-item"><a class="nav-link {% if seccion == 'leads' %}active{% endif %}" href="{% url 'crm:leads' %}"><i class="bi bi-funnel me-1" aria-hidden="true"></i>Leads</a></li>
@@ -49,3 +50,4 @@
   </li>
   {% endif %}
 </ul>
+{% endif %}

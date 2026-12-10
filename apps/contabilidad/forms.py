@@ -12,8 +12,8 @@ from apps.core.forms import FormularioEstilizado, _estilizar
 from apps.documentos.archivos import validar_archivo
 
 from . import servicios
-from .models import (ActivoFijo, Asiento, Cliente, CuentaContable, CuentaFinanciera, Lead, MovimientoFinanciero,
-                     Proveedor, TipoIdentificacion)
+from .models import (ActivoFijo, Asiento, Cliente, CuentaContable, CuentaFinanciera, Factura, Lead, LineaFactura,
+                     MovimientoFinanciero, Proveedor, TipoIdentificacion)
 
 _VALOR = {"min_value": Decimal("0.01"), "max_digits": 14, "decimal_places": 2}
 _FECHA = forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")
@@ -434,3 +434,111 @@ class ActivoFijoForm(ControlConcurrencia, Base, forms.ModelForm):
         if codigo and ActivoFijo.objects.filter(empresa=self.empresa, codigo=codigo).exclude(pk=self.instance.pk).exists():
             raise ValidationError("Ese código ya está en uso.")
         return codigo
+
+
+# --------------------------------------------------------------------------- facturación
+class FacturaForm(Base, forms.Form):
+    """Cabecera del comprobante de venta. Las líneas van en LineaFacturaFormSet."""
+
+    cliente = forms.ModelChoiceField(queryset=Cliente.objects.none(), empty_label="Seleccione el cliente…")
+    fecha = forms.DateField(label="Fecha de emisión", widget=_FECHA)
+    forma_pago = forms.ChoiceField(label="Forma de pago", choices=Factura.FormaPago.choices)
+    vendedor = forms.ModelChoiceField(label="Asesor que vendió", queryset=get_user_model().objects.none(), required=False,
+                                      empty_label="—")
+    observaciones = forms.CharField(max_length=255, required=False,
+                                    widget=forms.TextInput(attrs={"placeholder": "Ej.: cita consular el 15/01, incluye seguro de viaje"}))
+
+    def __init__(self, *args, empresa, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["cliente"].queryset = Cliente.objects.filter(empresa=empresa, activo=True).order_by("nombres")
+        self.fields["cliente"].label_from_instance = lambda c: f"{c.nombres} · {c.identificacion}"
+        self.fields["vendedor"].queryset = get_user_model().objects.filter(is_active=True).order_by("first_name", "username")
+        self.fields["vendedor"].label_from_instance = lambda u: u.get_full_name() or u.username
+        self.fields["fecha"].initial = timezone.localdate()
+
+    def clean_fecha(self):
+        fecha = self.cleaned_data["fecha"]
+        if fecha > timezone.localdate():
+            raise ValidationError("La fecha no puede ser futura.")
+        return fecha
+
+
+class LineaFacturaForm(forms.Form):
+    tipo = forms.ChoiceField(choices=LineaFactura.Tipo.choices)
+    descripcion = forms.CharField(max_length=255, required=False)
+    cantidad = forms.IntegerField(min_value=1, initial=1, required=False)
+    precio_unitario = forms.DecimalField(min_value=Decimal("0"), max_digits=14, decimal_places=2, required=False)
+    descuento = forms.DecimalField(min_value=Decimal("0"), max_digits=14, decimal_places=2, required=False)
+    tarifa_iva = forms.TypedChoiceField(choices=LineaFactura.TARIFAS_IVA, coerce=int, initial=15)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        etiquetas = {"tipo": "Tipo", "descripcion": "Descripción", "cantidad": "Cantidad", "precio_unitario": "Precio unitario",
+                     "descuento": "Descuento", "tarifa_iva": "IVA"}
+        for nombre, campo in self.fields.items():
+            campo.widget.attrs["class"] = "form-select form-select-sm" if isinstance(campo.widget, forms.Select) \
+                else "form-control form-control-sm"
+            campo.widget.attrs["aria-label"] = etiquetas[nombre]
+            campo.widget.attrs["data-columna"] = nombre
+        self.fields["descripcion"].widget.attrs["placeholder"] = "Ej.: Visa de turismo EE. UU. · Paquete Cancún 5 días"
+        for nombre in ("precio_unitario", "descuento"):
+            self.fields[nombre].widget.attrs.update({"class": "form-control form-control-sm text-end", "step": "0.01",
+                                                     "inputmode": "decimal"})
+        self.fields["cantidad"].widget.attrs["class"] = "form-control form-control-sm text-end"
+
+    def vacia(self) -> bool:
+        d = self.cleaned_data
+        return not (d.get("descripcion") or "").strip() and not d.get("precio_unitario")
+
+    def clean(self):
+        datos = super().clean()
+        if self.errors or self.vacia():
+            return datos
+        if not (datos.get("descripcion") or "").strip():
+            self.add_error("descripcion", "Describa lo que compró.")
+        if not datos.get("precio_unitario"):
+            self.add_error("precio_unitario", "Ponga el precio.")
+        datos["cantidad"] = datos.get("cantidad") or 1
+        datos["descuento"] = datos.get("descuento") or Decimal("0")
+        if datos.get("precio_unitario") and datos["descuento"] >= datos["cantidad"] * datos["precio_unitario"]:
+            self.add_error("descuento", "El descuento no puede ser igual o mayor al valor de la línea.")
+        return datos
+
+
+class LineaFacturaFormSetBase(forms.BaseFormSet):
+    def clean(self):
+        if any(self.errors):
+            return
+        if not self.lineas():
+            raise ValidationError("Agregue al menos una línea: lo que compró el cliente.")
+
+    def lineas(self) -> list[dict]:
+        return [f.cleaned_data for f in self.forms if f.cleaned_data and not f.vacia()]
+
+
+LineaFacturaFormSet = forms.formset_factory(LineaFacturaForm, formset=LineaFacturaFormSetBase, extra=0, min_num=1,
+                                            max_num=50, validate_max=True)
+
+
+class CobroForm(Base, forms.Form):
+    """Abono o pago del comprobante: entra a una caja o banco."""
+
+    cuenta = forms.ModelChoiceField(label="Caja o banco donde entra", queryset=CuentaFinanciera.objects.none(),
+                                    empty_label="Seleccione…")
+    tipo = forms.ChoiceField(label="Cómo pagó", choices=[(v, e) for v, e in MovimientoFinanciero.Tipo.choices
+                                                         if v in ("INGRESO", "DEPOSITO", "TRANSF_REC")])
+    fecha = forms.DateField(widget=_FECHA)
+    valor = forms.DecimalField(label="Valor ($)", **_VALOR)
+    referencia = forms.CharField(max_length=60, required=False, help_text="N.º de depósito, transferencia o voucher.")
+    soporte = forms.FileField(required=False, help_text="Comprobante del pago en PDF, JPG o PNG.")
+
+    def __init__(self, *args, empresa, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["cuenta"].queryset = _cuentas_de(empresa)
+        self.fields["fecha"].initial = timezone.localdate()
+
+    def clean_soporte(self):
+        archivo = self.cleaned_data.get("soporte")
+        if archivo:
+            self.soporte_mime = validar_archivo(archivo)
+        return archivo

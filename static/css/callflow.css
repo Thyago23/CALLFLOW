@@ -2004,6 +2004,7 @@ a.enlace-modulo:hover { background: var(--cf-fondo); color: var(--bs-body-color)
 .formulario > .formulario-seccion:first-of-type { border-top: 0; }
 @media (min-width: 992px) {
   .formulario-seccion { grid-template-columns: 15rem minmax(0, 1fr); padding: 1.75rem 1.75rem 0.75rem; }
+  .formulario-seccion.formulario-seccion-completa { grid-template-columns: minmax(0, 1fr); }  /* tablas de líneas */
 }
 .formulario-seccion-info { margin-bottom: 0.75rem; }
 .formulario-seccion-info h2 { margin: 0.65rem 0 0.25rem; font-family: var(--cf-letra-titulos); font-size: 1rem; font-weight: 600; color: var(--bs-heading-color); }
