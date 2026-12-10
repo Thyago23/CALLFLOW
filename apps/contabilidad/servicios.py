@@ -5,7 +5,7 @@ para dar mensajes claros y se agrupa lo que tiene que pasar junto (un traspaso s
 import json
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from django.core.exceptions import ValidationError
@@ -14,8 +14,8 @@ from django.db.models import Case, DecimalField, F, Q, Sum, Value, When
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from .models import (CERO, Asiento, Cliente, CuentaContable, CuentaFinanciera, Empresa, Lead, LineaAsiento,
-                     MovimientoFinanciero, Proveedor, SeguimientoLead)
+from .models import (CERO, Asiento, Cliente, CuentaContable, CuentaFinanciera, Empresa, Factura, Lead, LineaAsiento,
+                     LineaFactura, MovimientoFinanciero, Proveedor, SeguimientoLead)
 
 PLAN_CUENTAS = Path(__file__).parent / "datos" / "plan_cuentas.json"
 TIPOS_EXCEL = {"ACTIVO": "ACTIVO", "PASIVO": "PASIVO", "PATRIMONIO": "PATRIMONIO", "INGRESO": "INGRESO",
@@ -167,7 +167,7 @@ def _validar_contrapartida(contrapartida: CuentaContable | None, cuenta: CuentaF
 def registrar_movimiento(usuario, *, cuenta: CuentaFinanciera, fecha: date, tipo: str, concepto: str, valor: Decimal,
                          contrapartida: CuentaContable | None, cliente=None, proveedor=None, tercero: str = "",
                          referencia: str = "", observaciones: str = "", soporte=None,
-                         soporte_mime: str = "") -> MovimientoFinanciero:
+                         soporte_mime: str = "", factura: Factura | None = None) -> MovimientoFinanciero:
     """Registra el movimiento y contabiliza su asiento: lo que entra va al debe de la caja o banco, lo que sale al haber."""
     if tipo in MovimientoFinanciero.TRASPASOS:
         raise ValidationError({"tipo": "Los traspasos entre cuentas propias se registran con «Traspaso»."})
@@ -190,7 +190,7 @@ def registrar_movimiento(usuario, *, cuenta: CuentaFinanciera, fecha: date, tipo
                                   lineas=[caja, otra] if entra else [otra, caja])
     movimiento = MovimientoFinanciero(
         cuenta=cuenta, fecha=fecha, tipo=tipo, concepto=concepto.strip(), valor=valor, cliente=cliente, proveedor=proveedor,
-        tercero=tercero, referencia=referencia.strip(), asiento=asiento,
+        tercero=tercero, referencia=referencia.strip(), asiento=asiento, factura=factura,
         observaciones=observaciones.strip(), registrado_por=usuario, soporte_mime=soporte_mime if soporte else "")
     if soporte:
         movimiento.soporte = soporte
@@ -338,6 +338,8 @@ def anular_asiento(asiento: Asiento, usuario, motivo: str) -> Asiento:
         raise ValidationError("Solo se anulan asientos contabilizados (un borrador se borra).")
     if asiento.movimientos.exists():
         raise ValidationError("Este asiento lo generó un movimiento de caja y bancos: anule el movimiento y se anula solo.")
+    if Factura.objects.filter(asiento=asiento).exists():
+        raise ValidationError("Este asiento lo generó un comprobante de venta: anule el comprobante y se anula solo.")
     return _anular(asiento, usuario, motivo)
 
 
@@ -600,3 +602,141 @@ def resumen(empresa: Empresa) -> dict:
         "clientes": Cliente.objects.filter(empresa=empresa, activo=True).count(),
         "proveedores": Proveedor.objects.filter(empresa=empresa, activo=True).count(),
     }
+
+
+# --------------------------------------------------------------------------- facturación
+CUENTA_CLIENTES = "1.1.03.01"
+CUENTA_IVA = "2.1.03.01"
+CUENTA_INGRESO = {LineaFactura.Tipo.VISA: "4.1.01.01", LineaFactura.Tipo.PAQUETE: "4.1.01.02",
+                  LineaFactura.Tipo.OTRO: "4.2.02"}
+CENTAVO = Decimal("0.01")
+
+
+def _cuenta(codigo: str) -> CuentaContable:
+    cuenta = cuentas_de_movimiento().filter(codigo=codigo).first()
+    if cuenta is None:
+        raise ValidationError(f"Falta la cuenta {codigo} en el plan de cuentas (o no admite movimientos): "
+                              "la contadora debe crearla antes de emitir comprobantes.")
+    return cuenta
+
+
+@dataclass
+class Totales:
+    subtotal_0: Decimal = CERO
+    subtotal_iva: Decimal = CERO
+    descuento: Decimal = CERO
+    iva: Decimal = CERO
+
+    @property
+    def total(self) -> Decimal:
+        return self.subtotal_0 + self.subtotal_iva + self.iva
+
+
+def calcular(lineas: list[dict]) -> Totales:
+    """lineas: dicts con cantidad, precio_unitario, descuento y tarifa_iva. El IVA se redondea una vez, sobre el subtotal."""
+    t = Totales()
+    for l in lineas:
+        subtotal = (l["cantidad"] * l["precio_unitario"] - (l.get("descuento") or CERO)).quantize(CENTAVO)
+        t.descuento += l.get("descuento") or CERO
+        if l["tarifa_iva"]:
+            t.subtotal_iva += subtotal
+        else:
+            t.subtotal_0 += subtotal
+    t.iva = (t.subtotal_iva * Decimal("0.15")).quantize(CENTAVO, rounding=ROUND_HALF_UP)
+    return t
+
+
+@transaction.atomic
+def emitir_factura(usuario, *, empresa: Empresa, cliente: Cliente, fecha: date, lineas: list[dict], forma_pago: str,
+                   vendedor=None, observaciones: str = "") -> Factura:
+    """Emite el comprobante con su número y contabiliza su asiento (Clientes contra ingresos e IVA por pagar)."""
+    _validar_fecha(fecha)
+    if cliente.empresa_id != empresa.pk:
+        raise ValidationError({"cliente": "El cliente es de otra empresa."})
+    if not lineas:
+        raise ValidationError("El comprobante necesita al menos una línea.")
+    for l in lineas:
+        if l["cantidad"] * l["precio_unitario"] - (l.get("descuento") or CERO) <= 0:
+            raise ValidationError(f"«{l['descripcion']}»: el descuento no puede ser igual o mayor al valor de la línea.")
+    t = calcular(lineas)
+    clientes, iva = _cuenta(CUENTA_CLIENTES), _cuenta(CUENTA_IVA) if t.iva else None
+    ingresos: dict[str, Decimal] = {}
+    for l in lineas:
+        codigo = CUENTA_INGRESO[l["tipo"]]
+        ingresos[codigo] = ingresos.get(codigo, CERO) + (l["cantidad"] * l["precio_unitario"] - (l.get("descuento") or CERO))
+
+    Empresa.objects.select_for_update().get(pk=empresa.pk)  # numeración sin saltos ni repetidos
+    ultimo = Factura.objects.filter(empresa=empresa).order_by("-numero").values_list("numero", flat=True).first()
+    numero = (ultimo or 0) + 1
+    documento = f"Comprobante de venta N.º {numero:09d}"
+    asiento_lineas = [{"cuenta": clientes, "detalle": documento, "cliente": cliente, "debe": t.total, "haber": CERO}]
+    asiento_lineas += [{"cuenta": _cuenta(codigo), "detalle": documento, "cliente": cliente, "debe": CERO,
+                        "haber": valor.quantize(CENTAVO)} for codigo, valor in ingresos.items()]
+    if iva:
+        asiento_lineas.append({"cuenta": iva, "detalle": f"IVA 15 % · {documento}", "debe": CERO, "haber": t.iva})
+    asiento = _asiento_automatico(usuario, empresa=empresa, fecha=fecha, concepto=f"Venta a {cliente.nombres}",
+                                  documento=documento, observaciones=observaciones.strip(), lineas=asiento_lineas)
+    factura = _guardar(Factura(
+        empresa=empresa, numero=numero, fecha=fecha, cliente=cliente, vendedor=vendedor, forma_pago=forma_pago,
+        observaciones=observaciones.strip()[:255], subtotal_0=t.subtotal_0, subtotal_iva=t.subtotal_iva,
+        descuento=t.descuento, iva=t.iva, total=t.total, asiento=asiento, registrado_por=usuario))
+    try:
+        with transaction.atomic():
+            LineaFactura.objects.bulk_create([LineaFactura(
+                factura=factura, orden=i, tipo=l["tipo"], descripcion=l["descripcion"].strip()[:255],
+                cantidad=l["cantidad"], precio_unitario=l["precio_unitario"], descuento=l.get("descuento") or CERO,
+                tarifa_iva=l["tarifa_iva"],
+                subtotal=(l["cantidad"] * l["precio_unitario"] - (l.get("descuento") or CERO)).quantize(CENTAVO))
+                for i, l in enumerate(lineas)])
+    except DatabaseError as error:
+        raise ValidationError(mensaje_bd(error)) from error
+    return factura
+
+
+@transaction.atomic
+def registrar_cobro(usuario, factura: Factura, *, cuenta: CuentaFinanciera, fecha: date, valor: Decimal, tipo: str,
+                    referencia: str = "", soporte=None, soporte_mime: str = "") -> MovimientoFinanciero:
+    """Abono o pago total del comprobante: entra a la caja o banco contra Clientes (baja lo que debe)."""
+    factura = Factura.objects.select_for_update().get(pk=factura.pk)
+    if factura.anulada:
+        raise ValidationError("El comprobante está anulado: no se cobra.")
+    if cuenta.empresa_id != factura.empresa_id:
+        raise ValidationError({"cuenta": "La caja o banco es de otra empresa."})
+    if tipo not in MovimientoFinanciero.ENTRADAS or tipo in MovimientoFinanciero.TRASPASOS:
+        raise ValidationError({"tipo": "Un cobro es un ingreso, depósito o transferencia recibida."})
+    pendiente = factura.pendiente()
+    if valor > pendiente:
+        raise ValidationError({"valor": f"El cobro supera lo pendiente del comprobante (${pendiente:,.2f})."})
+    if fecha < factura.fecha:
+        raise ValidationError({"fecha": "El cobro no puede ser anterior a la emisión del comprobante."})
+    return registrar_movimiento(
+        usuario, cuenta=cuenta, fecha=fecha, tipo=tipo, valor=valor, contrapartida=_cuenta(CUENTA_CLIENTES),
+        concepto=f"Cobro comprobante N.º {factura.numero_texto} · {factura.cliente.nombres}"[:200],
+        cliente=factura.cliente, referencia=referencia, soporte=soporte, soporte_mime=soporte_mime, factura=factura)
+
+
+@transaction.atomic
+def anular_factura(usuario, factura: Factura, motivo: str) -> Factura:
+    """Conserva su número; su asiento sale del libro. Si tiene cobros vigentes, primero se anulan esos."""
+    motivo = (motivo or "").strip()[:255]
+    if not motivo:
+        raise ValidationError("Indique el motivo de la anulación.")
+    factura = Factura.objects.select_for_update().get(pk=factura.pk)
+    if factura.anulada:
+        raise ValidationError("El comprobante ya está anulado.")
+    if factura.cobros.filter(anulado=False).exists():
+        raise ValidationError("El comprobante tiene cobros vigentes: anúlelos primero (devolución al cliente).")
+    factura.estado, factura.motivo_anulacion, factura.anulado_por, factura.anulado_en = (
+        Factura.Estado.ANULADA, motivo, usuario, timezone.now())
+    _guardar(factura)
+    _anular(factura.asiento, usuario, f"Comprobante N.º {factura.numero_texto} anulado: {motivo}"[:255])
+    return factura
+
+
+def facturas_con_saldo(qs):
+    """Anota cobrado y pendiente de cada comprobante (sin contar cobros anulados)."""
+    cobrado = Coalesce(Sum("cobros__valor", filter=Q(cobros__anulado=False)), Value(CERO),
+                       output_field=DecimalField(max_digits=14, decimal_places=2))
+    return qs.annotate(cobrado_total=cobrado).annotate(
+        saldo_pendiente=Case(When(estado=Factura.Estado.ANULADA, then=Value(CERO)), default=F("total") - F("cobrado_total"),
+                             output_field=DecimalField(max_digits=14, decimal_places=2)))

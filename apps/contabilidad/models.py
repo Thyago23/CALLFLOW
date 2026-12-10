@@ -5,7 +5,8 @@ Sigue el Excel «Multivisas_Sistema_Control_Integral»: plan de cuentas, saldos 
 clientes, proveedores, activos fijos y libro diario. Todo (menos el plan de cuentas, que es uno solo)
 pertenece a una empresa: lo de Multivisas y lo de T&T no se mezcla en saldos ni en balances.
 
-Es un CRM y un control interno: no emite comprobantes ni se conecta con el SRI.
+Es un CRM y un control interno: no se conecta con el SRI. Los comprobantes de venta que emite (facturación) son
+internos: dejan constancia de lo que compra cada cliente, pero no reemplazan la factura electrónica autorizada por el SRI.
 Los asientos del libro diario los registra la contadora a mano (no se generan solos desde caja y bancos).
 
 Las reglas duras (asiento cuadrado al contabilizar, asientos y movimientos que ya no se pueden cambiar,
@@ -16,7 +17,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Q
 from django.db.models.functions import Now
 
 from apps.core.models import ModeloBase
@@ -366,6 +367,9 @@ class MovimientoFinanciero(ModeloBase):
     # Asiento del libro diario que generó el movimiento (en un traspaso, los dos lados comparten el mismo).
     asiento = models.ForeignKey("Asiento", on_delete=models.PROTECT, null=True, blank=True, related_name="movimientos",
                                 editable=False)
+    # Cobro de un comprobante de venta (abono o pago total): baja la cuenta por cobrar del cliente.
+    factura = models.ForeignKey("Factura", on_delete=models.PROTECT, null=True, blank=True, related_name="cobros",
+                                editable=False)
     conciliado = models.BooleanField(default=False)
     conciliado_en = models.DateField("conciliado el", null=True, blank=True)
     soporte = models.FileField(upload_to=ruta_soporte, max_length=255, blank=True, default="")
@@ -587,3 +591,121 @@ class ActivoFijo(ModeloBase):
 
     def __str__(self):
         return f"{self.codigo} {self.descripcion}"
+
+
+# --------------------------------------------------------------------------- facturación
+class Factura(ModeloBase):
+    """
+    Comprobante de venta interno: qué compró el cliente (visas, paquetes, otros servicios), cuánto y cómo lo pagó.
+    Al emitirse recibe su número (correlativo por empresa) y contabiliza su asiento: Clientes al debe contra los
+    ingresos y el IVA al haber. Los cobros son movimientos de caja o banco contra Clientes. No se edita: se anula.
+    No es la factura electrónica del SRI.
+    """
+
+    class Estado(models.TextChoices):
+        EMITIDA = "EMITIDA", "Emitida"
+        ANULADA = "ANULADA", "Anulada"
+
+    class FormaPago(models.TextChoices):
+        EFECTIVO = "EFECTIVO", "Efectivo"
+        TRANSFERENCIA = "TRANSFERENCIA", "Transferencia / depósito"
+        TARJETA = "TARJETA", "Tarjeta de crédito o débito"
+        CREDITO = "CREDITO", "A crédito / por abonos"
+        OTRO = "OTRO", "Otro"
+
+    empresa = models.ForeignKey(Empresa, on_delete=models.PROTECT, related_name="facturas")
+    numero = models.PositiveIntegerField("comprobante N.º", editable=False)
+    fecha = models.DateField("fecha de emisión")
+    cliente = models.ForeignKey(Cliente, on_delete=models.PROTECT, related_name="facturas")
+    vendedor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                 related_name="facturas_vendidas", verbose_name="asesor que vendió")
+    forma_pago = models.CharField("forma de pago", max_length=13, choices=FormaPago.choices, default=FormaPago.EFECTIVO)
+    observaciones = models.CharField(max_length=255, blank=True, default="")
+    subtotal_0 = models.DecimalField("subtotal 0 %", **DINERO, default=CERO, editable=False)
+    subtotal_iva = models.DecimalField("subtotal con IVA", **DINERO, default=CERO, editable=False)
+    descuento = models.DecimalField(**DINERO, default=CERO, editable=False)
+    iva = models.DecimalField("IVA", **DINERO, default=CERO, editable=False)
+    total = models.DecimalField(**DINERO, default=CERO, editable=False)
+    estado = models.CharField(max_length=7, choices=Estado.choices, default=Estado.EMITIDA, editable=False)
+    asiento = models.OneToOneField(Asiento, on_delete=models.PROTECT, related_name="factura", editable=False)
+    registrado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                       related_name="+")
+    motivo_anulacion = models.CharField(max_length=255, blank=True, default="")
+    anulado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                    related_name="+")
+    anulado_en = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "comprobante de venta"
+        verbose_name_plural = "comprobantes de venta"
+        ordering = ["-fecha", "-numero"]
+        indexes = [models.Index(fields=["empresa", "fecha"], name="factura_empresa_fecha_idx")]
+        constraints = [
+            models.UniqueConstraint(fields=["empresa", "numero"], name="factura_numero_unico"),
+            models.CheckConstraint(condition=Q(numero__gt=0), name="factura_numero_positivo"),
+            models.CheckConstraint(condition=Q(estado__in=["EMITIDA", "ANULADA"]), name="factura_estado_valido"),
+            models.CheckConstraint(condition=Q(forma_pago__in=["EFECTIVO", "TRANSFERENCIA", "TARJETA", "CREDITO", "OTRO"]),
+                                   name="factura_forma_pago_valida"),
+            models.CheckConstraint(condition=Q(subtotal_0__gte=0, subtotal_iva__gte=0, descuento__gte=0, iva__gte=0, total__gt=0),
+                                   name="factura_valores_no_negativos"),
+            models.CheckConstraint(condition=Q(total=F("subtotal_0") + F("subtotal_iva") + F("iva")),
+                                   name="factura_total_cuadra"),
+            models.CheckConstraint(condition=~Q(estado="ANULADA") | (~Q(motivo_anulacion="") & Q(anulado_en__isnull=False)),
+                                   name="factura_anulada_con_motivo"),
+        ]
+
+    @property
+    def numero_texto(self) -> str:
+        return f"{self.numero:09d}" if self.numero else "—"
+
+    @property
+    def anulada(self) -> bool:
+        return self.estado == self.Estado.ANULADA
+
+    def cobrado(self) -> Decimal:
+        from django.db.models import Sum
+
+        return self.cobros.filter(anulado=False).aggregate(t=Sum("valor"))["t"] or CERO
+
+    def pendiente(self) -> Decimal:
+        return CERO if self.anulada else self.total - self.cobrado()
+
+    def __str__(self):
+        return f"Comprobante N.º {self.numero_texto}"
+
+
+class LineaFactura(models.Model):
+    """Lo que compró: un trámite de visa, un paquete turístico u otro servicio. Su tipo decide la cuenta de ingreso."""
+
+    class Tipo(models.TextChoices):
+        VISA = "VISA", "Visa / asesoría migratoria"
+        PAQUETE = "PAQUETE", "Paquete turístico"
+        OTRO = "OTRO", "Otro servicio"
+
+    TARIFAS_IVA = ((0, "0 %"), (15, "15 %"))
+
+    factura = models.ForeignKey(Factura, on_delete=models.CASCADE, related_name="lineas")
+    orden = models.PositiveSmallIntegerField(default=0)
+    tipo = models.CharField(max_length=7, choices=Tipo.choices, default=Tipo.VISA)
+    descripcion = models.CharField("descripción", max_length=255)
+    cantidad = models.PositiveIntegerField(default=1)
+    precio_unitario = models.DecimalField("precio unitario", **DINERO)
+    descuento = models.DecimalField(**DINERO, default=CERO)
+    tarifa_iva = models.PositiveSmallIntegerField("IVA", choices=TARIFAS_IVA, default=15)
+    subtotal = models.DecimalField(**DINERO, help_text="Cantidad × precio − descuento, sin IVA.")
+
+    class Meta:
+        verbose_name = "línea de comprobante"
+        verbose_name_plural = "líneas de comprobante"
+        ordering = ["factura", "orden", "pk"]
+        constraints = [
+            models.CheckConstraint(condition=Q(tipo__in=["VISA", "PAQUETE", "OTRO"]), name="linfac_tipo_valido"),
+            models.CheckConstraint(condition=Q(cantidad__gt=0), name="linfac_cantidad_positiva"),
+            models.CheckConstraint(condition=Q(precio_unitario__gte=0, descuento__gte=0), name="linfac_valores_no_negativos"),
+            models.CheckConstraint(condition=Q(tarifa_iva__in=[0, 15]), name="linfac_tarifa_valida"),
+            models.CheckConstraint(condition=Q(subtotal=F("cantidad") * F("precio_unitario") - F("descuento"))
+                                   & Q(subtotal__gt=0), name="linfac_subtotal_cuadra"),
+        ]
+
+    def __str__(self):
+        return f"{self.cantidad} × {self.descripcion}"

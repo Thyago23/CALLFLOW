@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% block titulo %}Nuevo comprobante de venta · {{ request.empresa }}{% endblock %}
+{% block contenido %}
+<nav aria-label="Ruta" class="mb-2">
+  <ol class="breadcrumb small mb-0">
+    <li class="breadcrumb-item"><a href="{% url 'contabilidad:facturas' %}">Facturación</a></li>
+    <li class="breadcrumb-item active" aria-current="page">Nuevo comprobante</li>
+  </ol>
+</nav>
+<header class="cabecera-formulario">
+  <h1 class="h3 mb-1">Nuevo comprobante de venta</h1>
+  <p class="text-body-secondary mb-0"><i class="bi bi-building me-1" aria-hidden="true"></i>{{ request.empresa }} ·
+    Al emitirlo recibe su número y su asiento se contabiliza solo (Clientes contra ingresos e IVA). Ya no se edita: si está mal, se anula.</p>
+</header>
+
+<div class="contenedor-formulario contenedor-ancho">
+  {% if sin_clientes %}
+  <div class="alert alert-warning">Esta empresa todavía no tiene clientes.
+    {% if perms.contabilidad.add_cliente %}<a href="{% url 'crm:cliente_crear' %}">Registre el cliente</a> primero.{% endif %}</div>
+  {% endif %}
+  {% for error in form.non_field_errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
+  {% for error in lineas.non_form_errors %}<div class="alert alert-danger">{{ error }}</div>{% endfor %}
+  <form method="post" novalidate class="card formulario" id="form-factura">
+    {% csrf_token %}
+    <section class="formulario-seccion">
+      <div class="formulario-seccion-info">
+        <span class="formulario-icono" aria-hidden="true"><i class="bi bi-person-vcard"></i></span>
+        <h2>Cliente y pago</h2>
+        <p>Si el cliente no está en la lista, regístrelo en Clientes y leads.</p>
+      </div>
+      <div class="row">
+        <div class="col-md-8">{% include "_campo.html" with campo=form.cliente %}</div>
+        <div class="col-md-4">{% include "_campo.html" with campo=form.fecha %}</div>
+        <div class="col-md-6">{% include "_campo.html" with campo=form.forma_pago %}</div>
+        <div class="col-md-6">{% include "_campo.html" with campo=form.vendedor %}</div>
+        <div class="col-12">{% include "_campo.html" with campo=form.observaciones %}</div>
+      </div>
+    </section>
+
+    <section class="formulario-seccion formulario-seccion-completa">
+      <h2 class="h6 mb-2"><i class="bi bi-bag-check me-1" aria-hidden="true"></i>Lo que compró</h2>
+      {{ lineas.management_form }}
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-2">
+          <thead><tr>
+            <th scope="col" style="min-width:11rem">Tipo</th><th scope="col" style="min-width:16rem">Descripción</th>
+            <th scope="col" class="text-end" style="width:6rem">Cant.</th><th scope="col" class="text-end" style="width:8rem">Precio unit.</th>
+            <th scope="col" class="text-end" style="width:8rem">Descuento</th><th scope="col" style="width:7rem">IVA</th>
+            <th scope="col" class="text-end" style="width:8rem">Subtotal</th><th scope="col"><span class="visually-hidden">Quitar</span></th>
+          </tr></thead>
+          <tbody id="lineas">
+          {% for f in lineas %}
+            <tr class="linea">
+              <td>{{ f.tipo }}</td>
+              <td>{{ f.descripcion }}{% for e in f.descripcion.errors %}<div class="small text-danger">{{ e }}</div>{% endfor %}</td>
+              <td>{{ f.cantidad }}{% for e in f.cantidad.errors %}<div class="small text-danger">{{ e }}</div>{% endfor %}</td>
+              <td>{{ f.precio_unitario }}{% for e in f.precio_unitario.errors %}<div class="small text-danger">{{ e }}</div>{% endfor %}</td>
+              <td>{{ f.descuento }}{% for e in f.descuento.errors %}<div class="small text-danger">{{ e }}</div>{% endfor %}</td>
+              <td>{{ f.tarifa_iva }}</td>
+              <td class="text-end text-nowrap subtotal-linea">$ 0,00</td>
+              <td><button type="button" class="btn btn-sm btn-link text-danger quitar-linea" title="Vaciar línea"><i class="bi bi-x-lg" aria-hidden="true"></i><span class="visually-hidden">Vaciar línea</span></button></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+          <tfoot>
+            <tr><td colspan="8"><button type="button" class="btn btn-sm btn-outline-primary" id="agregar-linea"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Agregar línea</button></td></tr>
+            <tr><td colspan="6" class="text-end small text-body-secondary">Subtotal 15 %</td><td class="text-end text-nowrap" id="t-sub15">$ 0,00</td><td></td></tr>
+            <tr><td colspan="6" class="text-end small text-body-secondary">Subtotal 0 %</td><td class="text-end text-nowrap" id="t-sub0">$ 0,00</td><td></td></tr>
+            <tr><td colspan="6" class="text-end small text-body-secondary">IVA 15 %</td><td class="text-end text-nowrap" id="t-iva">$ 0,00</td><td></td></tr>
+            <tr class="fw-bold"><td colspan="6" class="text-end">Total</td><td class="text-end text-nowrap" id="t-total" aria-live="polite">$ 0,00</td><td></td></tr>
+          </tfoot>
+        </table>
+      </div>
+      <template id="plantilla-linea">
+        <tr class="linea">
+          <td>{{ lineas.empty_form.tipo }}</td><td>{{ lineas.empty_form.descripcion }}</td><td>{{ lineas.empty_form.cantidad }}</td>
+          <td>{{ lineas.empty_form.precio_unitario }}</td><td>{{ lineas.empty_form.descuento }}</td><td>{{ lineas.empty_form.tarifa_iva }}</td>
+          <td class="text-end text-nowrap subtotal-linea">$ 0,00</td>
+          <td><button type="button" class="btn btn-sm btn-link text-danger quitar-linea" title="Vaciar línea"><i class="bi bi-x-lg" aria-hidden="true"></i><span class="visually-hidden">Vaciar línea</span></button></td>
+        </tr>
+      </template>
+    </section>
+
+    <div class="formulario-acciones">
+      <a href="{% url 'contabilidad:facturas' %}" class="btn btn-outline-secondary ms-auto">Cancelar</a>
+      <button type="submit" class="btn btn-primary"><i class="bi bi-receipt" aria-hidden="true"></i> Emitir comprobante</button>
+    </div>
+  </form>
+</div>
+
+<script>
+(function () {
+  const cuerpo = document.getElementById("lineas");
+  const total = document.getElementById("id_lineas-TOTAL_FORMS");
+  const plantilla = document.getElementById("plantilla-linea");
+  const numero = (v) => { const n = parseFloat(String(v || "").replace(",", ".")); return isNaN(n) ? 0 : n; };
+  const formato = (n) => "$ " + n.toLocaleString("es-EC", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const centavos = (n) => Math.round(n * 100) / 100;
+  const campo = (fila, nombre) => fila.querySelector('[data-columna="' + nombre + '"]');
+
+  function recalcular() {
+    let sub15 = 0, sub0 = 0;
+    cuerpo.querySelectorAll("tr.linea").forEach((fila) => {
+      const cantidad = numero(campo(fila, "cantidad").value) || (numero(campo(fila, "precio_unitario").value) ? 1 : 0);
+      const subtotal = centavos(cantidad * numero(campo(fila, "precio_unitario").value) - numero(campo(fila, "descuento").value));
+      fila.querySelector(".subtotal-linea").textContent = formato(Math.max(subtotal, 0));
+      if (subtotal > 0) { if (campo(fila, "tarifa_iva").value === "15") sub15 += subtotal; else sub0 += subtotal; }
+    });
+    sub15 = centavos(sub15); sub0 = centavos(sub0);
+    const iva = centavos(sub15 * 0.15);
+    document.getElementById("t-sub15").textContent = formato(sub15);
+    document.getElementById("t-sub0").textContent = formato(sub0);
+    document.getElementById("t-iva").textContent = formato(iva);
+    document.getElementById("t-total").textContent = formato(centavos(sub15 + sub0 + iva));
+  }
+
+  document.getElementById("agregar-linea").addEventListener("click", () => {
+    const indice = parseInt(total.value, 10);
+    const fila = plantilla.content.firstElementChild.cloneNode(true);
+    fila.querySelectorAll("[name], [id]").forEach((el) => {
+      ["name", "id"].forEach((a) => { if (el.getAttribute(a)) el.setAttribute(a, el.getAttribute(a).replace(/__prefix__/g, indice)); });
+    });
+    cuerpo.appendChild(fila);
+    total.value = indice + 1;
+    fila.querySelector('[data-columna="descripcion"]').focus();
+  });
+
+  cuerpo.addEventListener("click", (e) => {
+    const boton = e.target.closest(".quitar-linea");
+    if (!boton) return;
+    boton.closest("tr").querySelectorAll("input").forEach((el) => { el.value = ""; });
+    recalcular();
+  });
+  cuerpo.addEventListener("input", recalcular);
+  cuerpo.addEventListener("change", recalcular);
+  recalcular();
+})();
+</script>
+{% endblock %}

@@ -92,10 +92,21 @@ MODULOS = [
     Modulo("mensajes", "Mensajes", "TI", "chat-dots", "",
            "Mensajería interna entre TI, administradores y supervisores.", url="mensajes:bandeja",
            roles=("ADMINISTRADOR", "ENCARGADO_CIERRE", "TI")),
-    # Contabilidad de Multivisas y T&T (rol Contador): dos entradas del menú, una por namespace.
+    # Contabilidad de Multivisas y T&T (rol Contador). Facturación y Contabilidad comparten el namespace
+    # `contabilidad`: cada entrada se marca solo en sus pantallas.
     Modulo("contabilidad", "Contabilidad", "4.6", "journal-bookmark", "contabilidad.view_asiento",
            "Caja y bancos, saldos iniciales, libro diario, balance y activos fijos de Multivisas y T&T.",
-           url="contabilidad:inicio"),
+           url="contabilidad:inicio", vistas=tuple(f"contabilidad:{v}" for v in (
+               "inicio", "cambiar_empresa", "cajas", "caja_crear", "caja_detalle", "caja_editar", "movimientos",
+               "movimiento_crear", "traspaso_crear", "movimiento_anular", "movimiento_conciliar", "movimiento_soporte",
+               "plan_cuentas", "cuenta_crear", "cuenta_editar", "diario", "asiento_crear", "asiento_detalle",
+               "asiento_editar", "asiento_contabilizar", "asiento_anular", "asiento_borrar", "saldos_iniciales",
+               "balance_inicial_importar", "balance_inicial_plantilla", "balance", "mayor_inicio", "mayor",
+               "estado_resultados", "estado_situacion", "activos", "activo_crear", "activo_editar"))),
+    Modulo("facturacion", "Facturación", "4.6", "receipt", "contabilidad.view_factura",
+           "Comprobantes de venta de visas, paquetes y otros servicios, con sus cobros y lo pendiente.",
+           url="contabilidad:facturas", vistas=tuple(f"contabilidad:{v}" for v in (
+               "facturas", "factura_crear", "factura_detalle", "factura_imprimir", "factura_cobrar", "factura_anular"))),
     Modulo("crm", "Clientes y leads", "4.6", "person-lines-fill", "contabilidad.view_lead",
            "Leads de visas y paquetes, su seguimiento, clientes y proveedores.", url="crm:leads"),
     Modulo("reportes", "Reportes", "4.5", "file-earmark-bar-graph", "reportes.view_tiporeporte",
@@ -124,7 +135,7 @@ def modulos_de(usuario) -> list[Modulo]:
 GRUPOS = [
     ("Administración", ("personal", "asistencia", "documentos", "inventario", "nomina")),
     ("Comercial", ("ventas", "cierre", "tablero", "breaks", "chips")),
-    ("Contabilidad", ("contabilidad", "crm")),
+    ("Contabilidad", ("contabilidad", "facturacion", "crm")),
     ("Tecnología", ("ti", "soporte_ti", "ti_equipos", "ti_monitoreo")),
     ("Herramientas", ("soporte", "mensajes", "agenda", "reportes")),
 ]

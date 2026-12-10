@@ -69,7 +69,7 @@ class RolContadorTests(BaseContabilidad):
 
     def test_modulos_del_contador(self):
         claves = {m.clave for m in modulos_de(self.contadora)}
-        self.assertTrue({"contabilidad", "crm", "nomina", "personal", "agenda", "reportes", "soporte"} <= claves)
+        self.assertTrue({"contabilidad", "facturacion", "crm", "nomina", "personal", "agenda", "reportes", "soporte"} <= claves)
         self.assertFalse(claves & {"ventas", "cierre", "tablero", "chips", "breaks", "ti", "mensajes", "inventario"})
 
     def test_permisos_del_contador(self):
@@ -863,3 +863,122 @@ class ConexionDiarioTests(BaseContabilidad):
         r = self.client.get(reverse("contabilidad:asiento_detalle", args=[m.asiento_id]))
         self.assertContains(r, "Generado automáticamente desde Caja y bancos")
         self.assertContains(r, "anule el movimiento en Caja y bancos")
+
+
+# --------------------------------------------------------------------------- facturación
+class FacturacionTests(BaseContabilidad):
+    def emitir(self, cliente=None, lineas=None, **extra):
+        lineas = lineas or [
+            {"tipo": "VISA", "descripcion": "Visa de turismo EE. UU.", "cantidad": 2, "precio_unitario": D("100"),
+             "descuento": D("10"), "tarifa_iva": 15},
+            {"tipo": "PAQUETE", "descripcion": "Paquete Cancún 5 días", "cantidad": 1, "precio_unitario": D("500"),
+             "descuento": D("0"), "tarifa_iva": 0},
+        ]
+        return servicios.emitir_factura(self.contadora, empresa=extra.pop("empresa", self.multivisas),
+                                        cliente=cliente or self.cliente(), fecha=extra.pop("fecha", HOY), lineas=lineas,
+                                        forma_pago=extra.pop("forma_pago", "CREDITO"), **extra)
+
+    def test_emitir_calcula_totales_y_contabiliza(self):
+        f = self.emitir()
+        self.assertEqual(f.numero, 1)
+        self.assertEqual((f.subtotal_iva, f.subtotal_0, f.descuento, f.iva, f.total),
+                         (D("190.00"), D("500.00"), D("10.00"), D("28.50"), D("718.50")))
+        self.assertEqual(f.asiento.estado, Asiento.Estado.CONTABILIZADO)
+        lineas = {l.cuenta.codigo: (l.debe, l.haber) for l in f.asiento.lineas.select_related("cuenta")}
+        self.assertEqual(lineas, {"1.1.03.01": (D("718.50"), 0), "4.1.01.01": (0, D("190.00")),
+                                  "4.1.01.02": (0, D("500.00")), "2.1.03.01": (0, D("28.50"))})
+        self.assertEqual(f.pendiente(), D("718.50"))
+
+    def test_iva_redondeo_hacia_arriba(self):
+        t = servicios.calcular([{"cantidad": 1, "precio_unitario": D("0.10"), "descuento": 0, "tarifa_iva": 15}])
+        self.assertEqual(t.iva, D("0.02"))  # 0.015 -> 0.02
+
+    def test_numeracion_por_empresa(self):
+        self.assertEqual([self.emitir().numero, self.emitir(cliente=Cliente.objects.get()).numero], [1, 2])
+        cliente_tyt = self.cliente(empresa=self.tyt)
+        self.assertEqual(self.emitir(cliente=cliente_tyt, empresa=self.tyt).numero, 1)
+
+    def test_cliente_de_otra_empresa_no(self):
+        with self.assertRaises(ValidationError):
+            self.emitir(cliente=self.cliente(empresa=self.tyt))
+
+    def test_cobros_parciales_hasta_pagar(self):
+        f = self.emitir()
+        banco = self.caja(tipo=CuentaFinanciera.Tipo.CORRIENTE, nombre="Pichincha", saldo=D("0"))
+        cobro = servicios.registrar_cobro(self.contadora, f, cuenta=banco, fecha=HOY, valor=D("300"), tipo=Tipo.TRANSFERENCIA_RECIBIDA)
+        self.assertEqual(cobro.asiento.lineas.get(haber__gt=0).cuenta.codigo, "1.1.03.01")
+        self.assertEqual(f.pendiente(), D("418.50"))
+        with self.assertRaises(ValidationError):
+            servicios.registrar_cobro(self.contadora, f, cuenta=banco, fecha=HOY, valor=D("500"), tipo=Tipo.DEPOSITO)
+        servicios.registrar_cobro(self.contadora, f, cuenta=banco, fecha=HOY, valor=D("418.50"), tipo=Tipo.DEPOSITO)
+        self.assertEqual(f.pendiente(), 0)
+        self.assertEqual(servicios.saldo(banco), D("718.50"))
+
+    def test_la_base_impide_cobrar_de_mas(self):
+        f = self.emitir()
+        caja = self.caja(saldo=D("0"))
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            MovimientoFinanciero.objects.create(cuenta=caja, fecha=HOY, tipo=Tipo.INGRESO, concepto="x", valor=D("800"),
+                                                cliente=f.cliente, factura=f)
+
+    def test_comprobante_no_se_modifica_ni_se_borra(self):
+        f = self.emitir()
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            type(f).objects.filter(pk=f.pk).update(total=D("1"))
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            f.lineas.update(descripcion="Otra cosa")
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            type(f).objects.filter(pk=f.pk).delete()
+
+    def test_anular_exige_anular_antes_los_cobros(self):
+        f = self.emitir()
+        caja = self.caja(saldo=D("0"))
+        cobro = servicios.registrar_cobro(self.contadora, f, cuenta=caja, fecha=HOY, valor=D("100"), tipo=Tipo.INGRESO)
+        with self.assertRaises(ValidationError):
+            servicios.anular_factura(self.contadora, f, "Error de cliente")
+        servicios.anular_movimiento(self.contadora, cobro, "Devolución")
+        servicios.anular_factura(self.contadora, f, "Error de cliente")
+        f.refresh_from_db()
+        self.assertTrue(f.anulada)
+        self.assertEqual(f.asiento.estado, Asiento.Estado.ANULADO)
+        self.assertEqual(f.pendiente(), 0)
+        with self.assertRaises(ValidationError):
+            servicios.registrar_cobro(self.contadora, f, cuenta=caja, fecha=HOY, valor=D("1"), tipo=Tipo.INGRESO)
+
+    def test_el_asiento_del_comprobante_no_se_anula_solo(self):
+        f = self.emitir()
+        with self.assertRaises(ValidationError):
+            servicios.anular_asiento(f.asiento, self.contadora, "Prueba")
+        with self.assertRaisesMessage(ValidationError, "comprobante de venta vigente"):  # lo impide la base
+            servicios._anular(f.asiento, self.contadora, "Prueba")
+
+    def test_pantallas(self):
+        self.client.force_login(self.contadora)
+        cliente = self.cliente()
+        respuesta = self.client.post(reverse("contabilidad:factura_crear"), {
+            "cliente": cliente.pk, "fecha": HOY.isoformat(), "forma_pago": "EFECTIVO", "vendedor": "", "observaciones": "",
+            "lineas-TOTAL_FORMS": "2", "lineas-INITIAL_FORMS": "0", "lineas-MIN_NUM_FORMS": "1", "lineas-MAX_NUM_FORMS": "50",
+            "lineas-0-tipo": "VISA", "lineas-0-descripcion": "Visa Schengen", "lineas-0-cantidad": "1",
+            "lineas-0-precio_unitario": "80", "lineas-0-descuento": "", "lineas-0-tarifa_iva": "15",
+            "lineas-1-tipo": "VISA", "lineas-1-descripcion": "", "lineas-1-cantidad": "1",
+            "lineas-1-precio_unitario": "", "lineas-1-descuento": "", "lineas-1-tarifa_iva": "15"})
+        f = cliente.facturas.get()
+        self.assertRedirects(respuesta, reverse("contabilidad:factura_detalle", args=[f.pk]))
+        self.assertEqual(f.total, D("92.00"))
+        caja = self.caja(saldo=D("0"))
+        respuesta = self.client.post(reverse("contabilidad:factura_cobrar", args=[f.pk]), {
+            "cuenta": caja.pk, "tipo": "INGRESO", "fecha": HOY.isoformat(), "valor": "92", "referencia": ""})
+        self.assertRedirects(respuesta, reverse("contabilidad:factura_detalle", args=[f.pk]))
+        self.assertEqual(f.pendiente(), 0)
+        for ruta in (reverse("contabilidad:facturas"), reverse("contabilidad:facturas") + "?estado=pendientes&tipo=VISA&q=Schengen",
+                     reverse("contabilidad:factura_crear"), reverse("contabilidad:factura_detalle", args=[f.pk]),
+                     reverse("contabilidad:factura_imprimir", args=[f.pk]), reverse("crm:cliente_detalle", args=[cliente.pk]),
+                     reverse("contabilidad:asiento_detalle", args=[f.asiento_id])):
+            self.assertEqual(self.client.get(ruta).status_code, 200, ruta)
+        lista = self.client.get(reverse("contabilidad:facturas")).content.decode()
+        self.assertIn('href="/contabilidad/facturas/"', lista)  # entrada propia en el menú lateral
+        impreso = self.client.get(reverse("contabilidad:factura_imprimir", args=[f.pk])).content.decode()
+        self.assertIn("logo-multivisa-horizontal.png", impreso)
+        self.assertIn("PAGADO", impreso)
+        self.client.force_login(self.vendedor)
+        self.assertEqual(self.client.get(reverse("contabilidad:facturas")).status_code, 403)

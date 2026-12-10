@@ -207,8 +207,12 @@ def _resumen_tercero(movimientos):
 def cliente_detalle(request, pk):
     cliente = get_object_or_404(Cliente.objects.select_related("registrado_por"), pk=pk, empresa=request.empresa)
     movimientos = cliente.movimientos.select_related("cuenta").order_by("-fecha", "-pk")
+    facturas = None
+    if request.user.has_perm("contabilidad.view_factura"):
+        facturas = servicios.facturas_con_saldo(cliente.facturas.all()).prefetch_related("lineas").order_by("-fecha", "-numero")
     return render(request, "contabilidad/tercero_detalle.html", {
         "tercero": cliente, "es_cliente": True, "movimientos": movimientos[:200], "totales": _resumen_tercero(movimientos),
+        "facturas": facturas,
         "lead": getattr(cliente, "lead", None), "seccion": "clientes"})
 
 

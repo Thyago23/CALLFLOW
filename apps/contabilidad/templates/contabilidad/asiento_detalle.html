@@ -27,6 +27,8 @@
       {% endif %}
     {% elif asiento.estado == 'CONTABILIZADO' and movimientos %}
       <span class="small text-body-secondary" style="max-width:18rem">Para anularlo, anule el movimiento en Caja y bancos.</span>
+    {% elif asiento.estado == 'CONTABILIZADO' and factura %}
+      <span class="small text-body-secondary" style="max-width:18rem">Para anularlo, anule el comprobante de venta.</span>
     {% elif asiento.estado == 'CONTABILIZADO' and perms.contabilidad.change_asiento %}
       <details class="text-start">
         <summary class="btn btn-outline-danger"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>Anular</summary>
@@ -42,6 +44,8 @@
   </div>
 </div>
 
+{% if factura %}<div class="alert alert-light border py-2 small"><i class="bi bi-receipt me-1" aria-hidden="true"></i>Generado automáticamente por el
+  <a href="{% url 'contabilidad:factura_detalle' factura.pk %}">comprobante de venta N.º {{ factura.numero_texto }}</a> ({{ factura.cliente.nombres }}).</div>{% endif %}
 {% if movimientos %}<div class="alert alert-light border py-2 small"><i class="bi bi-bank me-1" aria-hidden="true"></i>Generado automáticamente desde Caja y bancos:
   {% for m in movimientos %}<a class="ms-1" href="{% url 'contabilidad:caja_detalle' m.cuenta_id %}">{{ m.get_tipo_display }} en {{ m.cuenta.nombre }}</a>{% if not forloop.last %} ·{% endif %}{% endfor %}.</div>{% endif %}
 {% if asiento.estado == 'ANULADO' %}<div class="alert alert-secondary">Anulado el {{ asiento.anulado_en|date:"d/m/Y H:i" }} por {{ asiento.anulado_por.get_full_name|default:asiento.anulado_por }}: {{ asiento.motivo_anulacion }}</div>{% endif %}

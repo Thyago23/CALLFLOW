@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% load humanize_cf %}
+{% block titulo %}{{ factura }} · {{ request.empresa }}{% endblock %}
+{% block contenido %}
+{% include "contabilidad/_subnav.html" %}
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
+  <div>
+    <h2 class="h4 mb-0">Comprobante de venta N.º <span class="font-monospace">{{ factura.numero_texto }}</span>
+      {% if factura.anulada %}<span class="badge text-bg-secondary">Anulado</span>
+      {% elif pendiente <= 0 %}<span class="badge bg-success-subtle text-success-emphasis border border-success-subtle">Pagado</span>
+      {% elif cobrado > 0 %}<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">Abonado</span>
+      {% else %}<span class="badge bg-danger-subtle text-danger-emphasis border border-danger-subtle">Por cobrar</span>{% endif %}
+    </h2>
+    <div class="text-body-secondary">{{ factura.fecha|date:"d/m/Y" }} · {{ factura.get_forma_pago_display }}{% if factura.vendedor %} · Asesor: {{ factura.vendedor.get_full_name|default:factura.vendedor }}{% endif %}</div>
+    <div class="fw-semibold mt-1">{% if perms.contabilidad.view_cliente %}<a href="{% url 'crm:cliente_detalle' factura.cliente.pk %}">{{ factura.cliente.nombres }}</a>{% else %}{{ factura.cliente.nombres }}{% endif %}
+      <span class="text-body-secondary fw-normal">· {{ factura.cliente.get_tipo_identificacion_display }} {{ factura.cliente.identificacion }}</span></div>
+    {% if factura.observaciones %}<div class="small text-body-secondary">Observaciones: {{ factura.observaciones }}</div>{% endif %}
+  </div>
+  <div class="d-flex flex-wrap gap-2 align-items-start">
+    <a class="btn btn-outline-primary" href="{% url 'contabilidad:factura_imprimir' factura.pk %}" target="_blank" rel="noopener"><i class="bi bi-printer me-1" aria-hidden="true"></i>Imprimir / PDF</a>
+    {% if not factura.anulada and pendiente > 0 and perms.contabilidad.add_movimientofinanciero %}
+    <a class="btn btn-success" href="{% url 'contabilidad:factura_cobrar' factura.pk %}"><i class="bi bi-cash-coin me-1" aria-hidden="true"></i>Registrar cobro</a>
+    {% endif %}
+    {% if not factura.anulada and perms.contabilidad.change_factura %}
+    <details class="text-start">
+      <summary class="btn btn-outline-danger"><i class="bi bi-x-circle me-1" aria-hidden="true"></i>Anular</summary>
+      <form method="post" action="{% url 'contabilidad:factura_anular' factura.pk %}" class="card card-body shadow-sm mt-1" style="min-width:18rem">
+        {% csrf_token %}
+        <label class="form-label small" for="motivo">Motivo de la anulación</label>
+        <input id="motivo" name="motivo" class="form-control form-control-sm mb-2" required maxlength="255">
+        <p class="small text-body-secondary mb-2">Conserva su número; su asiento sale del libro diario. Si tiene cobros, anúlelos primero.</p>
+        <button type="submit" class="btn btn-sm btn-danger">Anular comprobante</button>
+      </form>
+    </details>
+    {% endif %}
+  </div>
+</div>
+
+{% if factura.anulada %}<div class="alert alert-secondary">Anulado el {{ factura.anulado_en|date:"d/m/Y H:i" }} por {{ factura.anulado_por.get_full_name|default:factura.anulado_por }}: {{ factura.motivo_anulacion }}</div>{% endif %}
+
+<div class="card mb-3"><div class="table-responsive"><table class="table table-sm align-middle mb-0">
+  <thead><tr><th scope="col">Tipo</th><th scope="col">Descripción</th><th scope="col" class="text-end">Cant.</th>
+    <th scope="col" class="text-end">Precio unit.</th><th scope="col" class="text-end">Descuento</th><th scope="col" class="text-end">IVA</th><th scope="col" class="text-end">Subtotal</th></tr></thead>
+  <tbody>
+  {% for l in lineas %}
+    <tr><td class="small">{{ l.get_tipo_display }}</td><td>{{ l.descripcion }}</td><td class="text-end">{{ l.cantidad }}</td>
+      <td class="text-end text-nowrap">$ {{ l.precio_unitario|dinero }}</td><td class="text-end text-nowrap">{% if l.descuento %}$ {{ l.descuento|dinero }}{% else %}—{% endif %}</td>
+      <td class="text-end">{{ l.tarifa_iva }} %</td><td class="text-end text-nowrap">$ {{ l.subtotal|dinero }}</td></tr>
+  {% endfor %}
+  </tbody>
+  <tfoot class="small">
+    <tr><td colspan="6" class="text-end text-body-secondary">Subtotal 15 %</td><td class="text-end text-nowrap">$ {{ factura.subtotal_iva|dinero }}</td></tr>
+    <tr><td colspan="6" class="text-end text-body-secondary">Subtotal 0 %</td><td class="text-end text-nowrap">$ {{ factura.subtotal_0|dinero }}</td></tr>
+    <tr><td colspan="6" class="text-end text-body-secondary">IVA 15 %</td><td class="text-end text-nowrap">$ {{ factura.iva|dinero }}</td></tr>
+    <tr class="fw-bold fs-6"><td colspan="6" class="text-end">Total</td><td class="text-end text-nowrap">$ {{ factura.total|dinero }}</td></tr>
+  </tfoot>
+</table></div></div>
+
+<div class="row g-3">
+  <div class="col-lg-8">
+    <h3 class="h6"><i class="bi bi-cash-stack me-1" aria-hidden="true"></i>Cobros</h3>
+    <div class="card"><div class="table-responsive"><table class="table table-sm align-middle mb-0">
+      <thead><tr><th scope="col">Fecha</th><th scope="col">Entró a</th><th scope="col">Forma</th><th scope="col" class="text-end">Valor</th></tr></thead>
+      <tbody>
+      {% for m in cobros %}
+        <tr class="{% if m.anulado %}text-body-secondary text-decoration-line-through{% endif %}">
+          <td class="text-nowrap">{{ m.fecha|date:"d/m/Y" }}</td>
+          <td><a class="text-reset" href="{% url 'contabilidad:caja_detalle' m.cuenta_id %}">{{ m.cuenta.nombre }}</a>{% if m.asiento_id %}<div class="small"><a href="{% url 'contabilidad:asiento_detalle' m.asiento_id %}">Asiento</a></div>{% endif %}</td>
+          <td class="small">{{ m.get_tipo_display }}{% if m.referencia %} · Ref. {{ m.referencia }}{% endif %}{% if m.anulado %} · anulado{% endif %}</td>
+          <td class="text-end text-nowrap fw-semibold">$ {{ m.valor|dinero }}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="4" class="text-center text-body-secondary py-3">Sin cobros todavía.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div></div>
+    {% if cobros %}<p class="small text-body-secondary mt-1">Un cobro equivocado se anula en <a href="{% url 'contabilidad:movimientos' %}?q={{ factura.numero_texto }}">Movimientos</a>; el saldo del comprobante se recalcula solo.</p>{% endif %}
+  </div>
+  <div class="col-lg-4">
+    <div class="card"><div class="card-body">
+      <dl class="row mb-0">
+        <dt class="col-6 fw-normal text-body-secondary">Total</dt><dd class="col-6 text-end">$ {{ factura.total|dinero }}</dd>
+        <dt class="col-6 fw-normal text-body-secondary">Cobrado</dt><dd class="col-6 text-end text-success-emphasis">$ {{ cobrado|dinero }}</dd>
+        <dt class="col-6">Pendiente</dt><dd class="col-6 text-end fw-bold {% if pendiente > 0 %}text-danger-emphasis{% endif %}">$ {{ pendiente|dinero }}</dd>
+      </dl>
+      <hr>
+      <p class="small mb-0"><i class="bi bi-journal-text me-1" aria-hidden="true"></i><a href="{% url 'contabilidad:asiento_detalle' factura.asiento_id %}">Asiento N.º {{ factura.asiento.numero }}</a> en el libro diario{% if factura.asiento.estado == 'ANULADO' %} (anulado){% endif %}.
+        <br><span class="text-body-secondary">Emitido por {{ factura.registrado_por.get_full_name|default:factura.registrado_por|default:"—" }} el {{ factura.creado_en|date:"d/m/Y H:i" }}.</span></p>
+    </div></div>
+  </div>
+</div>
+{% endblock %}

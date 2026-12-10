@@ -1,0 +1,143 @@
+{% load humanize_cf estaticos %}<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Comprobante {{ factura.numero_texto }} · {{ factura.cliente.nombres }}</title>
+  {% if logo %}<link rel="icon" type="image/png" href="{% estatico 'img/logo-multivisa.png' %}">{% endif %}
+  <style>
+    /* Colores del logo de Multivisa: azul marino y magenta. */
+    :root { --marino: #002352; --magenta: #e6007e; --cielo: #e8f2fa; --linea: #cfd8e3; --gris: #5b6b7d; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #eef2f6; color: #14202e; font: 14px/1.45 "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+    .barra { display: flex; gap: .5rem; justify-content: center; padding: .75rem; }
+    .barra button, .barra a { font: inherit; padding: .45rem 1rem; border-radius: .4rem; border: 1px solid var(--marino);
+      background: #fff; color: var(--marino); text-decoration: none; cursor: pointer; }
+    .barra button { background: var(--marino); color: #fff; }
+    .hoja { width: 210mm; min-height: 297mm; margin: 0 auto 2rem; background: #fff; padding: 14mm 15mm 12mm;
+      box-shadow: 0 2px 18px rgba(0, 35, 82, .12); position: relative; display: flex; flex-direction: column; }
+    .hoja::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 6px;
+      background: linear-gradient(90deg, var(--marino) 0 70%, var(--magenta) 70% 100%); }
+    header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding-bottom: 5mm;
+      border-bottom: 2px solid var(--marino); }
+    .logo { height: 21mm; width: auto; }
+    .empresa-texto { font-size: 22px; font-weight: 800; color: var(--marino); letter-spacing: .02em; }
+    .empresa-datos { color: var(--gris); font-size: 12px; margin-top: 2mm; }
+    .caja-numero { text-align: right; border: 1.5px solid var(--marino); border-radius: 6px; overflow: hidden; min-width: 62mm; }
+    .caja-numero .tit { background: var(--marino); color: #fff; font-weight: 700; letter-spacing: .08em; font-size: 12px; padding: 2mm 4mm; text-align: center; }
+    .caja-numero .num { font: 700 20px/1.2 ui-monospace, "SFMono-Regular", Consolas, monospace; color: var(--magenta); padding: 2.5mm 4mm 1mm; text-align: center; }
+    .caja-numero .fecha { color: var(--gris); font-size: 12px; padding: 0 4mm 2.5mm; text-align: center; }
+    .anulado { position: absolute; top: 105mm; left: 0; right: 0; text-align: center; font-size: 90px; font-weight: 900;
+      color: rgba(230, 0, 126, .14); transform: rotate(-22deg); pointer-events: none; letter-spacing: .1em; }
+    .cliente { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5mm 8mm; margin: 6mm 0; padding: 4mm 5mm;
+      background: var(--cielo); border-left: 4px solid var(--magenta); border-radius: 0 6px 6px 0; }
+    .cliente .et { color: var(--gris); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+    .cliente .va { font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; }
+    thead th { background: var(--marino); color: #fff; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em;
+      padding: 2.5mm 2.5mm; text-align: left; }
+    thead th:first-child { border-radius: 5px 0 0 0; } thead th:last-child { border-radius: 0 5px 0 0; }
+    tbody td { padding: 2.5mm; border-bottom: 1px solid var(--linea); vertical-align: top; }
+    tbody tr:nth-child(even) td { background: #f7f9fc; }
+    .der { text-align: right; white-space: nowrap; }
+    .tipo { display: inline-block; font-size: 10.5px; color: var(--magenta); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+    .resumen { display: flex; justify-content: space-between; gap: 8mm; margin-top: 6mm; }
+    .pago { flex: 1; font-size: 12.5px; }
+    .pago h3, .notas h3 { font-size: 12px; color: var(--marino); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 2mm; }
+    .totales { width: 74mm; }
+    .totales td { padding: 1.6mm 2.5mm; border: 0; }
+    .totales .total td { background: var(--marino); color: #fff; font-weight: 800; font-size: 16px; }
+    .totales .total td:first-child { border-radius: 5px 0 0 5px; } .totales .total td:last-child { border-radius: 0 5px 5px 0; }
+    .saldo { margin-top: 2mm; text-align: right; font-weight: 700; }
+    .saldo.pagado { color: #157347; } .saldo.debe { color: var(--magenta); }
+    .notas { margin-top: 6mm; font-size: 12.5px; }
+    footer { margin-top: auto; padding-top: 6mm; display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem;
+      color: var(--gris); font-size: 10.5px; }
+    .firma { width: 62mm; border-top: 1px solid var(--marino); text-align: center; padding-top: 1.5mm; color: var(--marino); font-size: 11.5px; }
+    .aviso { max-width: 105mm; }
+    @page { size: A4; margin: 0; }
+    @media print {
+      body { background: #fff; }
+      .barra { display: none; }
+      .hoja { margin: 0; box-shadow: none; width: auto; min-height: 297mm; }
+      * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+  <div class="barra">
+    <button type="button" onclick="window.print()">Imprimir o guardar en PDF</button>
+    <a href="{% url 'contabilidad:factura_detalle' factura.pk %}">Volver al comprobante</a>
+  </div>
+  <main class="hoja">
+    {% if factura.anulada %}<div class="anulado" aria-hidden="true">ANULADO</div>{% endif %}
+    <header>
+      <div>
+        {% if logo %}<img class="logo" src="{% estatico 'img/logo-multivisa-horizontal.png' %}" alt="Multivisa · asesoría migratoria" width="733" height="200">
+        {% else %}<div class="empresa-texto">{{ factura.empresa.razon_social|default:factura.empresa.nombre }}</div>{% endif %}
+        <div class="empresa-datos">
+          {% if factura.empresa.razon_social %}{{ factura.empresa.razon_social }}<br>{% endif %}
+          {% if factura.empresa.ruc %}RUC {{ factura.empresa.ruc }}{% endif %}
+        </div>
+      </div>
+      <div class="caja-numero">
+        <div class="tit">COMPROBANTE DE VENTA</div>
+        <div class="num">N.º {{ factura.numero_texto }}</div>
+        <div class="fecha">Emitido el {{ factura.fecha|date:"d/m/Y" }}</div>
+      </div>
+    </header>
+
+    <section class="cliente" aria-label="Cliente">
+      <div><div class="et">Cliente</div><div class="va">{{ factura.cliente.nombres }}</div></div>
+      <div><div class="et">{{ factura.cliente.get_tipo_identificacion_display }}</div><div class="va">{{ factura.cliente.identificacion }}</div></div>
+      <div><div class="et">Teléfono / correo</div><div class="va">{{ factura.cliente.telefono|default:"—" }}{% if factura.cliente.correo %} · {{ factura.cliente.correo }}{% endif %}</div></div>
+      <div><div class="et">Dirección</div><div class="va">{{ factura.cliente.direccion|default:"—" }}</div></div>
+    </section>
+
+    <table>
+      <thead><tr><th style="width:9%">Cant.</th><th>Descripción</th><th class="der" style="width:15%">P. unitario</th>
+        <th class="der" style="width:13%">Descuento</th><th class="der" style="width:8%">IVA</th><th class="der" style="width:15%">Subtotal</th></tr></thead>
+      <tbody>
+      {% for l in lineas %}
+        <tr><td>{{ l.cantidad }}</td><td><span class="tipo">{{ l.get_tipo_display }}</span><br>{{ l.descripcion }}</td>
+          <td class="der">$ {{ l.precio_unitario|dinero }}</td><td class="der">{% if l.descuento %}$ {{ l.descuento|dinero }}{% else %}—{% endif %}</td>
+          <td class="der">{{ l.tarifa_iva }} %</td><td class="der">$ {{ l.subtotal|dinero }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+
+    <div class="resumen">
+      <div class="pago">
+        <h3>Forma de pago</h3>
+        <div>{{ factura.get_forma_pago_display }}</div>
+        {% if cobros %}
+        <h3 style="margin-top:4mm">Pagos recibidos</h3>
+        {% for m in cobros %}<div>{{ m.fecha|date:"d/m/Y" }} · {{ m.get_tipo_display }}{% if m.referencia %} (ref. {{ m.referencia }}){% endif %}: <strong>$ {{ m.valor|dinero }}</strong></div>{% endfor %}
+        {% endif %}
+        {% if factura.vendedor %}<div style="margin-top:4mm;color:var(--gris)">Le atendió: {{ factura.vendedor.get_full_name|default:factura.vendedor }}</div>{% endif %}
+      </div>
+      <div>
+        <table class="totales">
+          <tr><td>Subtotal 15 %</td><td class="der">$ {{ factura.subtotal_iva|dinero }}</td></tr>
+          <tr><td>Subtotal 0 %</td><td class="der">$ {{ factura.subtotal_0|dinero }}</td></tr>
+          {% if factura.descuento %}<tr><td>Descuentos incluidos</td><td class="der">$ {{ factura.descuento|dinero }}</td></tr>{% endif %}
+          <tr><td>IVA 15 %</td><td class="der">$ {{ factura.iva|dinero }}</td></tr>
+          <tr class="total"><td>TOTAL</td><td class="der">$ {{ factura.total|dinero }}</td></tr>
+        </table>
+        {% if not factura.anulada %}
+        <div class="saldo {% if pendiente > 0 %}debe{% else %}pagado{% endif %}">{% if pendiente > 0 %}Saldo pendiente: $ {{ pendiente|dinero }}{% else %}PAGADO{% endif %}</div>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if factura.observaciones %}<div class="notas"><h3>Observaciones</h3>{{ factura.observaciones }}</div>{% endif %}
+    {% if factura.anulada %}<div class="notas"><h3>Anulado</h3>{{ factura.anulado_en|date:"d/m/Y" }}: {{ factura.motivo_anulacion }}</div>{% endif %}
+
+    <footer>
+      <div class="aviso">Comprobante interno de venta: deja constancia de la compra y de los pagos. No reemplaza la factura electrónica autorizada por el SRI.<br>
+        Generado por CALLFLOW el {% now "d/m/Y H:i" %}.</div>
+      <div class="firma">Recibí conforme</div>
+    </footer>
+  </main>
+</body>
+</html>
