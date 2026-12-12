@@ -24,7 +24,7 @@ from apps.agenda.servicios import eventos_de
 from apps.inventario.models import Material
 from apps.personal.models import Empleado
 
-from . import notificaciones as avisos
+from . import notificaciones as avisos, push
 from .codigos import generar_codigo_acceso, generar_usuario
 from .cuentas import CLAVE_SESION_CREDENCIALES, preparar_credenciales
 from .forms import CambioClaveForm, IngresoForm, PerfilForm, UsuarioCrearForm
@@ -365,7 +365,7 @@ def push_suscribir(request):
     datos = _json(request)
     endpoint, claves = str(datos.get("endpoint", "")), datos.get("keys") or {}
     p256dh, auth = str(claves.get("p256dh", "")), str(claves.get("auth", ""))
-    if not endpoint.startswith("https://") or len(endpoint) > 2000 or not (0 < len(p256dh) <= 200 and 0 < len(auth) <= 100):
+    if not push.endpoint_permitido(endpoint) or len(endpoint) > 2000 or not (0 < len(p256dh) <= 200 and 0 < len(auth) <= 100):
         return JsonResponse({"error": "Suscripción no válida."}, status=400)
     SuscripcionPush.objects.update_or_create(endpoint=endpoint, defaults={
         "usuario": request.user, "p256dh": p256dh, "auth": auth, "navegador": request.headers.get("User-Agent", "")[:255]})

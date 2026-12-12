@@ -31,6 +31,24 @@ logger = logging.getLogger(__name__)
 VIGENCIA = timedelta(minutes=15)  # una notificación más vieja ya no se envía como push (solo se marca)
 LOTE = 200
 
+# Servicios push de los navegadores (Chrome/Android, Firefox, Edge/Windows, Safari). Una suscripción con otro
+# destino haría que el servidor envíe peticiones a donde diga el navegador, incluida la red interna (SSRF).
+SERVICIOS_PUSH = ("fcm.googleapis.com", "android.googleapis.com", ".push.services.mozilla.com",
+                  ".notify.windows.com", ".push.apple.com")
+
+
+def endpoint_permitido(endpoint: str) -> bool:
+    from urllib.parse import urlsplit
+
+    try:
+        partes = urlsplit(endpoint)
+        puerto = partes.port
+    except ValueError:
+        return False
+    host = (partes.hostname or "").lower()
+    return (partes.scheme == "https" and puerto in (None, 443) and not partes.username and not partes.password
+            and any(host == s or (s.startswith(".") and host.endswith(s)) for s in SERVICIOS_PUSH))
+
 
 def configurado() -> bool:
     return bool(getattr(settings, "VAPID_PUBLIC_KEY", "") and getattr(settings, "VAPID_PRIVATE_KEY", ""))
@@ -69,6 +87,10 @@ def enviar_pendientes() -> int:
             continue
         datos = json.dumps(contenido(n))
         for s in SuscripcionPush.objects.filter(usuario_id=n.destinatario_id):
+            if not endpoint_permitido(s.endpoint):  # guardada antes de validar el destino: no se usa
+                logger.warning("Suscripción push %s descartada: destino no permitido", s.pk)
+                s.delete()
+                continue
             try:
                 webpush(subscription_info=s.datos, data=datos, vapid_private_key=settings.VAPID_PRIVATE_KEY,
                         vapid_claims={"sub": settings.VAPID_CONTACTO}, ttl=24 * 3600, timeout=10)

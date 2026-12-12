@@ -105,6 +105,14 @@ class PushTests(BaseNotificaciones):
         self.client.force_login(self.lucia)
         for datos in ({}, {"endpoint": "http://inseguro/x", "keys": SUSCRIPCION["keys"]}, {"endpoint": SUSCRIPCION["endpoint"]}):
             self.assertEqual(self.post_json("push_suscribir", datos).status_code, 400)
+        # Auditoría (diciembre de 2026): el servidor no debe enviar peticiones a destinos que elija el navegador.
+        for destino in ("https://127.0.0.1/x", "https://192.168.100.140/admin", "https://fcm.googleapis.com.atacante.com/x",
+                        "https://fcm.googleapis.com:8443/x", "https://u:p@fcm.googleapis.com/x", "https://[::1/x"):
+            datos = {"endpoint": destino, "keys": SUSCRIPCION["keys"]}
+            self.assertEqual(self.post_json("push_suscribir", datos).status_code, 400, destino)
+        for destino in ("https://fcm.googleapis.com/fcm/send/a", "https://updates.push.services.mozilla.com/wpush/v2/a",
+                        "https://wns2-bn3p.notify.windows.com/w/?token=a", "https://web.push.apple.com/a"):
+            self.assertTrue(push.endpoint_permitido(destino), destino)
         self.assertEqual(self.client.post(reverse("push_suscribir"), "no es json", content_type="application/json").status_code, 400)
 
     def test_service_worker_desde_la_raiz(self):
@@ -122,6 +130,7 @@ class PushTests(BaseNotificaciones):
     def test_envia_una_vez_a_cada_navegador_del_destinatario(self):
         SuscripcionPush.objects.create(usuario=self.lucia, **{"endpoint": SUSCRIPCION["endpoint"], **SUSCRIPCION["keys"]})
         SuscripcionPush.objects.create(usuario=self.pedro, endpoint="https://otro/1", p256dh="x", auth="y")
+        interna = SuscripcionPush.objects.create(usuario=self.lucia, endpoint="https://192.168.100.140/x", p256dh="x", auth="y")
         n = self.avisar(url="/ventas/")
         with override_settings(**claves()), mock.patch("pywebpush.webpush") as webpush:
             self.assertEqual(push.enviar_pendientes(), 1)
@@ -131,11 +140,12 @@ class PushTests(BaseNotificaciones):
         self.assertEqual((datos["title"], datos["url"]), ("Resultado de DAMI-000001", reverse("notificacion_abrir", args=[n.pk])))
         n.refresh_from_db()
         self.assertTrue(n.push_enviada)
+        self.assertFalse(SuscripcionPush.objects.filter(pk=interna.pk).exists())  # destino interno: descartada, sin envío
 
     def test_las_viejas_no_se_envian_y_las_suscripciones_vencidas_se_borran(self):
         from pywebpush import WebPushException
 
-        SuscripcionPush.objects.create(usuario=self.lucia, endpoint="https://vencida/1", p256dh="x", auth="y")
+        SuscripcionPush.objects.create(usuario=self.lucia, endpoint="https://updates.push.services.mozilla.com/wpush/v2/vencida", p256dh="x", auth="y")
         vieja = self.avisar()
         Notificacion.objects.filter(pk=vieja.pk).update(creado_en=timezone.now() - timedelta(hours=2))
         self.avisar(titulo="Reciente")
