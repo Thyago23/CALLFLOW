@@ -419,6 +419,17 @@ class MetasTests(BaseCierre):
         self.assertEqual(list(MetaMensual.objects.values_list("vendedor_id", flat=True)), [self.lucia.empleado.pk])
         self.assertNotIn(self.ana.empleado, [f.vendedor for f in servicios.panel_comercial(2026, 11, self.admin).filas])
 
+    def test_valores_fuera_de_rango_no_dan_error_500(self):
+        """Auditoría (diciembre de 2026): un año gigante, «meta-abc» o un monto de más de 12 dígitos daban error 500."""
+        self.client.force_login(self.admin)
+        url = reverse("cierre:metas")
+        self.assertEqual(self.client.post(url, {"anio": "99999999999999999999", "mes": 11}).status_code, 403)
+        self.assertEqual(self.client.post(url, {"anio": 2026, "mes": 11, "meta-abc": "100"}).status_code, 302)
+        for monto in ("10000000000", "1e309", "NaN", "Infinity"):
+            respuesta = self.client.post(url, {"anio": 2026, "mes": 11, f"meta-{self.lucia.empleado.pk}": monto})
+            self.assertContains(respuesta, "Ingrese un valor mayor a cero", msg_prefix=monto)
+        self.assertFalse(MetaMensual.objects.exists())
+
     def test_vendedor_no_define_metas(self):
         self.client.force_login(self.lucia)
         self.assertEqual(self.client.get(reverse("cierre:metas")).status_code, 403)

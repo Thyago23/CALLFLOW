@@ -304,7 +304,7 @@ def metas(request):
         try:
             anio, mes = int(request.POST.get("anio", anio)), int(request.POST.get("mes", mes))
             date(anio, mes, 1)
-        except ValueError:
+        except (ValueError, OverflowError):
             raise PermissionDenied("Mes no válido.") from None
         destino = f"{request.path}?mes={anio}-{mes:02d}"
         if "copiar" in request.POST:
@@ -314,16 +314,17 @@ def metas(request):
             return redirect(destino)
         montos = {}
         for clave, valor in request.POST.items():
-            if not clave.startswith("meta-") or not valor.strip():
+            vendedor_id = validadores.entero(clave[5:])
+            if not clave.startswith("meta-") or not valor.strip() or vendedor_id is None:
                 continue
             try:
                 monto = Decimal(valor.replace(",", ".")).quantize(Decimal("0.01"))
-                if monto <= 0:
+                if monto <= 0 or monto >= validadores.MONTO_MAXIMO:  # más de 12 dígitos no cabe en la base (error 500)
                     raise InvalidOperation
             except InvalidOperation:
-                errores[int(clave[5:])] = "Ingrese un valor mayor a cero."
+                errores[vendedor_id] = "Ingrese un valor mayor a cero y menor a 10.000.000.000."
                 continue
-            montos[int(clave[5:])] = monto
+            montos[vendedor_id] = monto
         if not errores:
             total = servicios.guardar_metas(request.user, anio, mes, montos)
             messages.success(request, f"Metas guardadas ({total} cambio{'s' if total != 1 else ''}).")

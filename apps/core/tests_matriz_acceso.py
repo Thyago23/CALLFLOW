@@ -120,6 +120,26 @@ class MatrizAccesoTests(TestCase):
                         errores.append(f"{rol} {url} {params} -> {codigo}")
         self.assertEqual(errores, [])
 
+    def test_formularios_con_datos_basura_no_dan_error_500(self):
+        """POST con valores sin sentido en los campos habituales (ids no numéricos, fechas imposibles, montos raros)."""
+        campos = ["empresa", "base", "vendedor", "empleado", "cuenta", "caja", "material", "equipo", "usuario", "estado",
+                  "accion", "cantidad", "minutos", "valor", "monto", "fecha", "desde", "hasta", "mes", "anio", "version",
+                  "tipo", "motivo", "texto", "nota", "prioridad", "asignado_a", "responsable", "encargado", "ayudante",
+                  "conciliado", "miembros", "destinatario", "programado_para", "hora", "categoria", "id", "pk"]
+        basura = [{c: "abc" for c in campos}, {c: "2026-02-31" for c in campos}, {c: "-1" for c in campos},
+                  {c: "1e309" for c in campos}, {c: "99999999999999999999" for c in campos}]
+        errores = []
+        for _nombre, url in rutas_concretas():
+            for rol, usuario in self.usuarios.items():
+                self.client.force_login(usuario)
+                if self._codigo("get", url) not in (200, 405):
+                    continue
+                for datos in basura:
+                    codigo = self._codigo("post", url, datos)
+                    if not isinstance(codigo, int) or codigo >= 500:
+                        errores.append(f"{rol} POST {url} {list(datos.values())[0]} -> {codigo}")
+        self.assertEqual(errores, [], "\n".join(errores))
+
     def test_caracter_nulo_responde_400(self):
         self.client.force_login(self.usuarios[Rol.ADMINISTRADOR])
         self.assertEqual(self.client.get("/personal/empleados/", {"q": "ana\x00"}).status_code, 400)

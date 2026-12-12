@@ -1,5 +1,6 @@
 """Validaciones reutilizables (identificaciones de Ecuador, teléfonos, nombres)."""
 import re
+from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 
@@ -55,6 +56,10 @@ def normalizar_nombre(valor: str) -> str:
 def validar_nombre(valor: str) -> None:
     if not re.fullmatch(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ' \-]{2,100}", valor):
         raise ValidationError("Use solo letras (se permiten tildes, ñ, espacios, apóstrofos y guiones).", code="nombre")
+
+
+# Los montos se guardan como DecimalField(max_digits=12, decimal_places=2): desde aquí no caben en la base.
+MONTO_MAXIMO = Decimal("10000000000")
 
 
 # --------------------------------------------------------------------------- ids que llegan en la petición

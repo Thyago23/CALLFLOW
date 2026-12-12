@@ -74,7 +74,7 @@ def _firma(error: dict) -> str:
     ruta = re.sub(r"\d+", "#", error.get("ruta", ""))
     ultima = (error.get("traza") or error.get("mensaje", "")).strip().splitlines()[-1:] or [""]
     clave = "|".join([error.get("origen", ""), error.get("excepcion", ""), ruta, ultima[0][:300]])
-    return hashlib.sha1(clave.encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha1(clave.encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
 
 
 def _lineas_recientes(desde, nombre: str = NOMBRE_ARCHIVO) -> list[dict]:

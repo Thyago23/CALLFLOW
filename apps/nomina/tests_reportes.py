@@ -261,6 +261,10 @@ class CajaChicaVistasTests(BaseReportes):
         self.assertContains(self.client.post(url, {"mes": mes, "valor": "150"}, follow=True), "quedaría negativo")
         self.assertEqual(caja.del_mes(self.hoy.year, self.hoy.month).fondo_inicial, D("200.50"))
         self.assertContains(self.client.post(url, {"mes": mes, "valor": "abc"}, follow=True), "como un número")
+        # Auditoría (diciembre de 2026): 1e309 o más de 12 dígitos daban error 500 en vez del aviso.
+        for valor in ("1e309", "10000000000", "Infinity", "NaN"):
+            self.assertContains(self.client.post(url, {"mes": mes, "valor": valor}, follow=True), "como un número", msg_prefix=valor)
+        self.assertEqual(caja.del_mes(self.hoy.year, self.hoy.month).fondo_inicial, D("200.50"))
         self.client.force_login(self.vendedor)
         self.assertEqual(self.client.post(url, {"mes": mes, "valor": "1"}).status_code, 403)
 

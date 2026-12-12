@@ -49,7 +49,7 @@ def inicio(request):
 @con_empresa("contabilidad.view_asiento")
 @require_POST
 def cambiar_empresa(request):
-    elegida = get_object_or_404(Empresa, pk=request.POST.get("empresa") or 0, activa=True)
+    elegida = get_object_or_404(Empresa, pk=validadores.entero(request.POST.get("empresa")) or 0, activa=True)
     empresas.fijar(request, elegida)
     messages.info(request, f"Ahora está trabajando en {elegida}.")
     destino = request.POST.get("volver", "")
