@@ -67,3 +67,17 @@ def entero(valor) -> int | None:
 def enteros(valores) -> list[int]:
     """Lista de ids (getlist): descarta lo que no sea un entero positivo."""
     return [n for n in (entero(v) for v in valores or []) if n is not None]
+
+
+def fecha(valor):
+    """
+    Una fecha AAAA-MM-DD que llega por GET/POST, o None si no es válida (nunca lanza error).
+    `parse_date` de Django lanza ValueError con fechas bien escritas pero imposibles (2026-02-31): un filtro
+    editado a mano en la dirección terminaba en error 500.
+    """
+    from django.utils.dateparse import parse_date
+
+    try:
+        return parse_date(str(valor or "").strip())
+    except ValueError:
+        return None

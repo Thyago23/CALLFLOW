@@ -379,7 +379,8 @@ def dias_trabajados(empleado, anio: int, mes: int, faltas_injustificadas: int) -
     if desde > inicio:
         dias -= min(desde.day, DIAS_DEL_MES) - 1  # quien entra el 31 trabaja al menos un día
     if hasta < fin:
-        dias -= min(DIAS_DEL_MES, fin.day) - hasta.day
+        # Mes comercial: quien sale el día N trabajó N días (también en febrero, que cuenta 30 y no 28).
+        dias -= DIAS_DEL_MES - min(hasta.day, DIAS_DEL_MES)
     return max(dias - faltas_injustificadas, 0)
 
 

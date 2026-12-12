@@ -10,13 +10,13 @@ from django.db.models import Count, F, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.dateparse import parse_date
 from django.utils.html import format_html
 from django.utils.http import content_disposition_header
 from django.views.decorators.http import require_POST
 
 from apps.core.models import Usuario
 
+from apps.core import validadores
 from . import actas_pdf, servicios
 from .acceso import requiere_ti
 from .forms import ActaFirmadaForm, DevolucionForm, EntregaForm, EquipoForm, EventoForm
@@ -115,8 +115,8 @@ def conectados(request):
 
     # Historial de conexiones (filtrable)
     hoy = timezone.localdate()
-    desde = parse_date(request.GET.get("desde", "")) or hoy - timedelta(days=6)
-    hasta = parse_date(request.GET.get("hasta", "")) or hoy
+    desde = validadores.fecha(request.GET.get("desde", "")) or hoy - timedelta(days=6)
+    hasta = validadores.fecha(request.GET.get("hasta", "")) or hoy
     if hasta < desde:
         desde, hasta = hasta, desde
     historial = SesionEquipo.objects.filter(inicio__date__gte=desde, inicio__date__lte=hasta).select_related("usuario", "cerrada_por")

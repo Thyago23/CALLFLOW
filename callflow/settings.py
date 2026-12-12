@@ -87,6 +87,8 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     # Antes de las sesiones: una petición rechazada por exceso no consulta la base de datos.
     "apps.core.limite_peticiones.LimitePeticionesMiddleware",
+    # Sin base de datos: «%00» en un filtro o formulario es 400, no un error 500 de PostgreSQL.
+    "apps.core.middleware.RechazarCaracterNuloMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",

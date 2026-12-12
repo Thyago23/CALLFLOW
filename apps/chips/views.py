@@ -7,8 +7,8 @@ from django.core.exceptions import ValidationError
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
-from django.utils.dateparse import parse_date
 
+from apps.core import validadores
 from . import servicios
 from .acceso import requiere_acceso
 from .forms import ChipForm, ReposicionForm
@@ -109,8 +109,8 @@ def reposicion_crear(request, pk):
 def reporte(request):
     """Reporte de reposiciones por rango de fechas (por defecto, el mes actual)."""
     desde_mes, hasta_mes = _mes_actual()
-    desde = parse_date(request.GET.get("desde", "")) or desde_mes
-    hasta = parse_date(request.GET.get("hasta", "")) or hasta_mes
+    desde = validadores.fecha(request.GET.get("desde", "")) or desde_mes
+    hasta = validadores.fecha(request.GET.get("hasta", "")) or hasta_mes
     if hasta < desde:
         desde, hasta = hasta, desde
     operadora = request.GET.get("operadora", "")

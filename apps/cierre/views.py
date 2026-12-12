@@ -12,7 +12,6 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.cache import add_never_cache_headers
-from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
 from apps.core import validadores
@@ -74,7 +73,7 @@ def bandeja(request):
     vendedor = request.GET.get("vendedor", "")
     if vendedor.isdigit():
         qs = qs.filter(vendedor_id=int(vendedor))
-    desde, hasta = parse_date(request.GET.get("desde") or ""), parse_date(request.GET.get("hasta") or "")
+    desde, hasta = validadores.fecha(request.GET.get("desde") or ""), validadores.fecha(request.GET.get("hasta") or "")
     if desde:
         qs = qs.filter(enviado_en__date__gte=desde)
     if hasta:

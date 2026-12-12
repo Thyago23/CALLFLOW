@@ -9,7 +9,6 @@ from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.dateparse import parse_date
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
@@ -17,6 +16,7 @@ from apps.core.acceso import requiere_permiso_directo
 from apps.documentos.servicios import guardar_documento
 from apps.personal.models import Empleado
 
+from apps.core import validadores
 from . import breaks as breaks_servicio
 from . import servicios
 from .forms import DIAS, AsignarHorarioForm, ClasificarNovedadForm, HistorialFiltroForm, HorarioForm, RegistroManualForm
@@ -28,7 +28,7 @@ def _es_htmx(request) -> bool:
 
 
 def _fecha(request) -> date:
-    valor = parse_date(request.GET.get("fecha") or request.POST.get("fecha") or "")
+    valor = validadores.fecha(request.GET.get("fecha") or request.POST.get("fecha") or "")
     hoy = timezone.localdate()
     return min(valor, hoy) if valor else hoy
 

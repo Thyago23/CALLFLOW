@@ -644,7 +644,8 @@ class EstadosFinancierosTests(BaseContabilidad):
         self.assertContains(respuesta, "Cuadra: activo = pasivo + patrimonio")
         self.assertContains(respuesta, "3.400,00")
         respuesta = self.client.get(reverse("contabilidad:mayor_inicio"))
-        con_movimiento = {f.cuenta.codigo for f, _ in respuesta.context["con_movimiento"]}
+        # La vista arma una tarjeta por cuenta (antes `con_movimiento`); solo las de la empresa elegida.
+        con_movimiento = {t.cuenta.codigo for t in respuesta.context["tarjetas"]}
         self.assertIn("6.1.06", con_movimiento)
         self.assertNotIn("4.2.02", con_movimiento)  # movimiento de T&T
         cuenta = self.c["1.1.02.01"]
