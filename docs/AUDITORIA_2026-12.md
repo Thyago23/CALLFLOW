@@ -59,8 +59,8 @@ no fallas de diseño. Todos los errores críticos y altos verificados quedaron c
 
 1. **Actualizar Django en el servidor** a 5.2.20 o superior al desplegar esta rama (`pip install -r requirements.txt`).
 2. **Push en navegadores poco comunes**: si alguno usa un servicio push distinto de Google, Mozilla, Microsoft o Apple, sus suscripciones se descartarán. Hoy no hay ninguno conocido; si aparece, se añade a `SERVICIOS_PUSH` en `apps/core/push.py`.
-3. **Nómina**: el cálculo hace unas 10 consultas por empleado (unas 450 para 43 empleados). Es aceptable en la red local; reescribirlo por lotes es un cambio grande sobre cálculos de dinero y no se hizo sin necesidad.
-4. **Importación y reparto de bases** (`POST /ventas/bases/`): unas 40 consultas repetidas por operación. Es poco frecuente, así que es de prioridad baja.
+3. ~~**Nómina**: unas 10 consultas por empleado~~: **resuelto**. `calculo.Precarga` lee los datos de todos los empleados del mes de una vez: 11 consultas fijas (antes 47-60 con 6 empleados y unas 450 con 43). Se verificó con una foto completa del cálculo anterior (5 meses × 6 empleados, con y sin asistencia), que resultó idéntica al centavo; `tests_lotes.py` fija esos valores.
+4. ~~**Reparto de bases**: unas 4 consultas por vendedor~~: **resuelto**. Asignar una base hace las mismas consultas para 2 o para 40 vendedores (antes, 176 con 40). El reparto y los avisos son idénticos a los del código anterior (`RepartoPorLotesTests`).
 5. La revisión periódica de salidas consulta horarios empleado por empleado, pero solo una vez cada 5 minutos para todo el sistema, así que el impacto es despreciable.
 6. ~~Cobertura baja en CRM y soporte de TI~~: **resuelto** con 18 pruebas nuevas de pantallas (CRM 67 % → 95 %, soporte 68 % → 98 %), verificadas con mutaciones: al romper a propósito la separación por empresa y el filtro «asignados a mí», las pruebas fallan. `verificar_bd` no lo cubre la suite, pero se ejecutó a mano y pasa.
 7. `ruff` B905 (`zip()` sin `strict=`): estilo, sin errores reales. El B023 de `lista_utiles.py` es un falso positivo.
