@@ -7,7 +7,7 @@ de mes, cambio de versión de reglas y cuadre de caja chica entre meses.
 
     python manage.py test apps.nomina.tests_formulas
 """
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal as D
 
 from django.core.management import call_command
@@ -87,9 +87,12 @@ class BaseRol(TestCase):
             )
         return NovedadAsistencia.objects.create(empleado=emp, fecha=fecha, tipo=tipo, estado=estado, minutos=minutos, **extra)
 
-    def venta(self, emp, valor, n):
+    def venta(self, emp, valor, n, mes=NOV):
+        # La venta cuenta en el mes en que se envió el DAMI: fijo en el mes de la prueba (con timezone.now() la
+        # prueba dejaba de pasar en cuanto cambiaba el mes del calendario).
+        enviado = timezone.make_aware(datetime(*mes, 15, 12))
         cliente = Cliente.objects.create(identificacion=f"C-{emp.pk}-{n}", nombres="Cliente", apellidos=str(n), telefono="0999999999")
-        dami = FormularioDAMI.objects.create(vendedor=emp, cliente=cliente, estado="ENVIADO", enviado_en=timezone.now())
+        dami = FormularioDAMI.objects.create(vendedor=emp, cliente=cliente, estado="ENVIADO", enviado_en=enviado)
         GestionCierre.objects.create(formulario=dami, encargado=self.encargado, resultado="VENTA_CERRADA", valor_venta=D(valor))
 
     def anticipo(self, emp, valor, anio, mes):

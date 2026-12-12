@@ -1,5 +1,6 @@
 """Validaciones reutilizables (identificaciones de Ecuador, teléfonos, nombres)."""
 import re
+from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 
@@ -57,6 +58,10 @@ def validar_nombre(valor: str) -> None:
         raise ValidationError("Use solo letras (se permiten tildes, ñ, espacios, apóstrofos y guiones).", code="nombre")
 
 
+# Los montos se guardan como DecimalField(max_digits=12, decimal_places=2): desde aquí no caben en la base.
+MONTO_MAXIMO = Decimal("10000000000")
+
+
 # --------------------------------------------------------------------------- ids que llegan en la petición
 def entero(valor) -> int | None:
     """Un id o número que llega por GET/POST, o None si no es un entero positivo (nunca lanza error)."""
@@ -67,3 +72,17 @@ def entero(valor) -> int | None:
 def enteros(valores) -> list[int]:
     """Lista de ids (getlist): descarta lo que no sea un entero positivo."""
     return [n for n in (entero(v) for v in valores or []) if n is not None]
+
+
+def fecha(valor):
+    """
+    Una fecha AAAA-MM-DD que llega por GET/POST, o None si no es válida (nunca lanza error).
+    `parse_date` de Django lanza ValueError con fechas bien escritas pero imposibles (2026-02-31): un filtro
+    editado a mano en la dirección terminaba en error 500.
+    """
+    from django.utils.dateparse import parse_date
+
+    try:
+        return parse_date(str(valor or "").strip())
+    except ValueError:
+        return None

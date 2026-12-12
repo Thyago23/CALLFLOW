@@ -10,6 +10,8 @@ import re
 import unicodedata
 from datetime import date
 
+from django.utils import timezone
+
 from pypdf import PdfReader
 
 from apps.core import validadores
@@ -211,7 +213,7 @@ def _fecha_en(texto: str) -> date | None:
 
 def extraer_fecha_nacimiento(lineas: list[str], hoy: date | None = None) -> date | None:
     """Fecha de nacimiento de la línea que la menciona (o la siguiente), si es razonable."""
-    hoy = hoy or date.today()
+    hoy = hoy or timezone.localdate()
     for i, linea in enumerate(lineas):
         if not re.search(r"naci(miento|do|da)|f\.?\s*nac", _sin_tildes(linea)):
             continue

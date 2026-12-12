@@ -110,8 +110,7 @@ def equipos_al(fecha: date) -> dict:
 
 # --------------------------------------------------------------------------- administrativos (SCRUM-64)
 def _personal(f, usuario) -> Tabla:
-    from apps.documentos.contratos import salario_vigente
-    from apps.personal.models import Empleado
+    from apps.personal.models import Empleado, HistorialSalario
 
     qs = Empleado.objects.select_related("cargo").order_by("apellidos", "nombres")
     if f.get("estado"):
@@ -119,8 +118,14 @@ def _personal(f, usuario) -> Tabla:
     if f.get("cargo"):
         qs = qs.filter(cargo=f["cargo"])
     hoy = timezone.localdate()
+    # Lo mismo que documentos.contratos.salario_vigente, en una consulta para todos (antes, una por empleado).
+    salarios = {}
+    for empleado_id, salario in (HistorialSalario.objects.filter(vigente_desde__lte=hoy)
+                                 .filter(Q(vigente_hasta__isnull=True) | Q(vigente_hasta__gte=hoy))
+                                 .order_by("empleado_id", "-vigente_desde").values_list("empleado_id", "salario_base")):
+        salarios.setdefault(empleado_id, salario)
     filas = [[e.identificacion, _nombre(e), str(e.cargo), e.get_tipo_contrato_display(), e.fecha_ingreso,
-              salario_vigente(e, hoy), e.get_estado_display()] for e in qs]
+              salarios.get(e.pk), e.get_estado_display()] for e in qs]
     total_sueldos = sum((fila[5] or Decimal("0") for fila in filas), Decimal("0"))
     return Tabla(
         columnas=[Columna("Identificación", peso=1.2), Columna("Apellidos y nombres", peso=2.6), Columna("Cargo", peso=1.8),

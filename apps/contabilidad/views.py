@@ -6,9 +6,9 @@ from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
+from apps.core import validadores
 from . import empresa as empresas
 from . import balance_inicial, libros_excel, servicios
 from .empresa import con_empresa
@@ -18,7 +18,7 @@ from .models import ActivoFijo, Asiento, CuentaContable, CuentaFinanciera, Empre
 
 
 def _rango(request):
-    return parse_date(request.GET.get("desde") or ""), parse_date(request.GET.get("hasta") or "")
+    return validadores.fecha(request.GET.get("desde") or ""), validadores.fecha(request.GET.get("hasta") or "")
 
 
 def _fechas(desde=None, hasta=None) -> str:
@@ -49,7 +49,7 @@ def inicio(request):
 @con_empresa("contabilidad.view_asiento")
 @require_POST
 def cambiar_empresa(request):
-    elegida = get_object_or_404(Empresa, pk=request.POST.get("empresa") or 0, activa=True)
+    elegida = get_object_or_404(Empresa, pk=validadores.entero(request.POST.get("empresa")) or 0, activa=True)
     empresas.fijar(request, elegida)
     messages.info(request, f"Ahora está trabajando en {elegida}.")
     destino = request.POST.get("volver", "")
@@ -218,7 +218,7 @@ def movimiento_anular(request, pk):
 def movimiento_conciliar(request, pk):
     movimiento = _movimiento(request, pk)
     try:
-        servicios.conciliar(movimiento, request.POST.get("conciliado") == "1", parse_date(request.POST.get("fecha") or ""))
+        servicios.conciliar(movimiento, request.POST.get("conciliado") == "1", validadores.fecha(request.POST.get("fecha") or ""))
     except ValidationError as error:
         messages.error(request, " ".join(error.messages))
     destino = request.POST.get("volver", "")
@@ -490,7 +490,7 @@ def balance_inicial_importar(request):
 @con_empresa("contabilidad.view_asiento")
 def balance_inicial_plantilla(request):
     contenido = libros_excel.plantilla_balance_inicial(request.empresa, servicios.cuentas_de_movimiento(),
-                                                       parse_date(request.GET.get("fecha") or "") or timezone.localdate())
+                                                       validadores.fecha(request.GET.get("fecha") or "") or timezone.localdate())
     return _excel(contenido, f"Balance inicial {request.empresa.nombre}")
 
 
@@ -568,7 +568,7 @@ def estado_resultados(request):
 
 @con_empresa("contabilidad.view_asiento")
 def estado_situacion(request):
-    hasta = parse_date(request.GET.get("hasta") or "") or timezone.localdate()
+    hasta = validadores.fecha(request.GET.get("hasta") or "") or timezone.localdate()
     nivel = _nivel(request)
     estado = servicios.estado_situacion(request.empresa, hasta)
     for clave in ("activo", "pasivo", "patrimonio"):

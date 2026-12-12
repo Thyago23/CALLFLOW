@@ -4,7 +4,6 @@ Es idempotente: se puede ejecutar varias veces sin duplicar nada.
 
     python manage.py inicializar_datos
 """
-from datetime import time
 
 from django.contrib.auth.models import Group, Permission
 from django.core.management.base import BaseCommand

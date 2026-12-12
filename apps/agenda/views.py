@@ -8,11 +8,10 @@ from django.core.exceptions import PermissionDenied
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.dateparse import parse_date
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
-from apps.core import jornada
+from apps.core import jornada, validadores
 from apps.core.models import Notificacion, Rol
 
 from . import servicios
@@ -24,7 +23,7 @@ VISTAS = [("mes", "Mes"), ("semana", "Semana"), ("dia", "Día")]
 
 
 def _fecha(request) -> date:
-    return parse_date(request.GET.get("fecha") or "") or timezone.localdate()
+    return validadores.fecha(request.GET.get("fecha") or "") or timezone.localdate()
 
 
 def _sumar_meses(dia: date, meses: int) -> date:

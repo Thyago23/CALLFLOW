@@ -414,6 +414,208 @@ class CrmTests(BaseContabilidad):
         self.assertFalse(ruc_valido("17100340650"))
 
 
+
+class CrmPantallasTests(BaseContabilidad):
+    """Auditoría (diciembre de 2026): el CRM desde sus pantallas (leads, clientes, proveedores), filtros y empresas."""
+
+    def setUp(self):
+        self.client.force_login(self.contadora)
+
+    def lead(self, empresa=None, **extra):
+        datos = {"nombres": "Luis Mora", "telefono": "0991234567"} | extra
+        return Lead.objects.create(empresa=empresa or self.multivisas, **datos)
+
+    def datos_formulario(self, url):
+        """Lo que el navegador enviaría sin tocar nada (incluye la huella de concurrencia)."""
+        datos = {}
+        for campo in self.client.get(url).context["form"]:
+            valor = campo.value()
+            if valor in (None, False):
+                continue
+            datos[campo.name] = "on" if valor is True else valor
+        return datos
+
+    def nombres(self, url, **params):
+        return [lead.nombres for lead in self.client.get(url, params).context["leads"]]
+
+    # ------------------------------------------------------------------ leads
+    def test_crear_lead_desde_la_pantalla(self):
+        url = reverse("crm:lead_crear")
+        respuesta = self.client.post(url, {"nombres": "  Carla   Ruiz ", "telefono": "0987654321", "interes": "PAQUETE",
+                                           "origen": "INSTAGRAM", "detalle": "Cancún"})
+        lead = Lead.objects.get()
+        self.assertRedirects(respuesta, reverse("crm:lead_detalle", args=[lead.pk]))
+        self.assertEqual((lead.nombres, lead.empresa, lead.registrado_por, lead.estado),
+                         ("Carla Ruiz", self.multivisas, self.contadora, "NUEVO"))
+        # Sin teléfono ni correo no se puede contactar: no se guarda.
+        respuesta = self.client.post(url, {"nombres": "Sin contacto", "interes": "VISA", "origen": "WEB"})
+        self.assertContains(respuesta, "Indique un teléfono o un correo")
+        self.assertEqual(Lead.objects.count(), 1)
+
+    def test_filtros_de_la_lista_de_leads(self):
+        url = reverse("crm:leads")
+        self.lead(nombres="Abierto visa", proximo_contacto=HOY + timedelta(days=3))
+        self.lead(nombres="Vencido", proximo_contacto=HOY - timedelta(days=1), interes="PAQUETE")
+        self.lead(nombres="Mío", correo="mio@x.ec", responsable=self.contadora, origen="FACEBOOK")
+        self.lead(nombres="Perdido", estado="PERDIDO", motivo_perdida="Sin presupuesto")
+        self.lead(empresa=self.tyt, nombres="De T&T")
+        self.assertEqual(set(self.nombres(url)), {"Abierto visa", "Vencido", "Mío"})
+        self.assertEqual(self.nombres(url, estado="vencidos"), ["Vencido"])
+        self.assertEqual(self.nombres(url, estado="PERDIDO"), ["Perdido"])
+        self.assertEqual(set(self.nombres(url, estado="todos")), {"Abierto visa", "Vencido", "Mío", "Perdido"})
+        self.assertEqual(self.nombres(url, interes="PAQUETE"), ["Vencido"])
+        self.assertEqual(self.nombres(url, origen="FACEBOOK"), ["Mío"])
+        self.assertEqual(self.nombres(url, mios="1"), ["Mío"])
+        self.assertEqual(self.nombres(url, q="mio@x"), ["Mío"])
+        # Abiertos: primero el contacto más cercano.
+        self.assertEqual(self.nombres(url)[:2], ["Vencido", "Abierto visa"])
+        pagina = self.client.get(url)
+        self.assertEqual((pagina.context["conteo"]["NUEVO"], pagina.context["conteo"]["PERDIDO"], pagina.context["vencidos"]),
+                         (3, 1, 1))
+        # Valores desconocidos en los filtros se ignoran.
+        self.assertEqual(len(self.nombres(url, interes="X", origen="Y")), 3)
+
+    def test_editar_lead_y_no_editar_cerrado(self):
+        lead = self.lead()
+        url = reverse("crm:lead_editar", args=[lead.pk])
+        datos = self.datos_formulario(url) | {"detalle": "Visa de Estados Unidos"}
+        self.assertRedirects(self.client.post(url, datos), reverse("crm:lead_detalle", args=[lead.pk]))
+        lead.refresh_from_db()
+        self.assertEqual(lead.detalle, "Visa de Estados Unidos")
+        # Si otra persona lo cambió mientras tanto, no se pisa su cambio.
+        datos = self.datos_formulario(url) | {"notas": "Mi cambio"}
+        Lead.objects.filter(pk=lead.pk).update(notas="Cambio de otra persona")
+        self.assertEqual(self.client.post(url, datos).status_code, 200)
+        lead.refresh_from_db()
+        self.assertEqual(lead.notas, "Cambio de otra persona")
+        Lead.objects.filter(pk=lead.pk).update(estado="PERDIDO", motivo_perdida="No contesta")
+        self.assertRedirects(self.client.get(url), reverse("crm:lead_detalle", args=[lead.pk]))
+
+    def test_seguimiento_desde_la_pantalla(self):
+        lead = self.lead()
+        url = reverse("crm:lead_seguimiento", args=[lead.pk])
+        detalle = reverse("crm:lead_detalle", args=[lead.pk])
+        self.assertEqual(self.client.get(detalle).context["form"].initial["estado"], "CONTACTADO")
+        manana = HOY + timedelta(days=1)
+        self.assertRedirects(self.client.post(url, {"nota": "Se enviaron requisitos", "estado": "SEGUIMIENTO",
+                                                    "proximo_contacto": manana.isoformat()}), detalle)
+        lead.refresh_from_db()
+        self.assertEqual((lead.estado, lead.proximo_contacto), ("SEGUIMIENTO", manana))
+        # Perdido sin motivo: se explica en el formulario.
+        self.assertContains(self.client.post(url, {"nota": "No contesta", "estado": "PERDIDO"}), "Indique por qué se perdió")
+        # «Convertido» no es una opción del seguimiento (se usa «Convertir en cliente»).
+        self.client.post(url, {"nota": "x", "estado": "CONVERTIDO"})
+        lead.refresh_from_db()
+        self.assertEqual(lead.estado, "SEGUIMIENTO")
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertEqual(lead.seguimientos.count(), 1)
+
+    def test_convertir_desde_la_pantalla(self):
+        lead = self.lead(interes="PAQUETE", detalle="Galápagos", notas="Viaja con su esposa")
+        url = reverse("crm:lead_convertir", args=[lead.pk])
+        inicial = self.client.get(url).context["form"].initial
+        self.assertEqual((inicial["linea"], inicial["nombres"], inicial["observaciones"]),
+                         ("PAQUETES", "Luis Mora", "Galápagos\nViaja con su esposa"))
+        # La identificación es obligatoria para el cliente.
+        datos = {"linea": "PAQUETES", "nombres": "Luis Mora", "tipo_identificacion": "CEDULA", "telefono": "0991234567"}
+        self.assertEqual(self.client.post(url, datos).status_code, 200)
+        self.assertFalse(Cliente.objects.exists())
+        respuesta = self.client.post(url, datos | {"identificacion": "1710034065"})
+        cliente = Cliente.objects.get()
+        self.assertRedirects(respuesta, reverse("crm:cliente_detalle", args=[cliente.pk]))
+        lead.refresh_from_db()
+        self.assertEqual((lead.estado, lead.cliente), ("CONVERTIDO", cliente))
+        self.assertEqual(self.client.get(reverse("crm:cliente_detalle", args=[cliente.pk])).context["lead"], lead)
+        # Ya convertido: no se vuelve a convertir.
+        self.assertRedirects(self.client.post(url, datos | {"identificacion": "0102030405"}),
+                             reverse("crm:lead_detalle", args=[lead.pk]))
+        self.assertEqual(Cliente.objects.count(), 1)
+
+    # ------------------------------------------------------------------ clientes y proveedores
+    def test_clientes_crear_editar_y_filtrar(self):
+        url = reverse("crm:cliente_crear")
+        datos = {"linea": "VISAS", "nombres": "María Pérez", "tipo_identificacion": "CEDULA", "identificacion": "1710034065"}
+        self.client.post(url, datos)
+        cliente = Cliente.objects.get()
+        self.assertEqual((cliente.codigo, cliente.registrado_por, cliente.empresa), ("CLI-0001", self.contadora, self.multivisas))
+        # La misma identificación dos veces en la misma empresa, o una cédula inválida: no se guarda.
+        self.assertEqual(self.client.post(url, datos).status_code, 200)
+        self.assertEqual(self.client.post(url, datos | {"identificacion": "1710034066"}).status_code, 200)
+        self.assertEqual(Cliente.objects.count(), 1)
+        paquete = self.cliente(identificacion="0102030405", linea="PAQUETES")
+        editar = reverse("crm:cliente_editar", args=[cliente.pk])
+        self.client.post(editar, {k: v for k, v in self.datos_formulario(editar).items() if k != "activo"})
+        cliente.refresh_from_db()
+        self.assertFalse(cliente.activo)
+        lista = reverse("crm:clientes")
+        codigos = lambda **p: [c.pk for c in self.client.get(lista, p).context["clientes"]]  # noqa: E731
+        self.assertEqual(codigos(), [paquete.pk])
+        self.assertEqual(codigos(estado="inactivos"), [cliente.pk])
+        self.assertEqual(set(codigos(estado="todos")), {cliente.pk, paquete.pk})
+        self.assertEqual(codigos(estado="todos", linea="VISAS"), [cliente.pk])
+        self.assertEqual(codigos(estado="todos", q="0102030405"), [paquete.pk])
+
+    def test_detalle_de_cliente_suma_entradas_y_salidas(self):
+        cliente = self.cliente()
+        caja = self.caja()
+        self.mov(caja, Tipo.INGRESO, "120", cliente=cliente)
+        self.mov(caja, Tipo.INGRESO, "30", cliente=cliente)
+        anulado = self.mov(caja, Tipo.INGRESO, "999", cliente=cliente)
+        servicios.anular_movimiento(self.contadora, anulado, "Duplicado")
+        totales = self.client.get(reverse("crm:cliente_detalle", args=[cliente.pk])).context["totales"]
+        self.assertEqual((totales["entradas"], totales["salidas"]), (D("150.00"), 0))
+
+    def test_proveedores_crear_editar_y_filtrar(self):
+        url = reverse("crm:proveedor_crear")
+        datos = {"nombre": "Avianca", "tipo": "AEROLINEA", "tipo_identificacion": "RUC", "identificacion": "1790016919001",
+                 "condicion_pago": "CREDITO"}
+        # A crédito exige los días.
+        self.assertContains(self.client.post(url, datos), "Indique a cuántos días")
+        self.client.post(url, datos | {"dias_credito": "30"})
+        avianca = Proveedor.objects.get()
+        self.assertEqual((avianca.codigo, avianca.dias_credito), ("PRV-0001", 30))
+        self.assertContains(self.client.post(url, datos | {"nombre": "Otra", "dias_credito": "30"}), "Ya hay un proveedor")
+        editar = reverse("crm:proveedor_editar", args=[avianca.pk])
+        self.client.post(editar, self.datos_formulario(editar) | {"condicion_pago": "CONTADO"})
+        avianca.refresh_from_db()
+        self.assertEqual((avianca.condicion_pago, avianca.dias_credito), ("CONTADO", None))
+        hotel = servicios.guardar_con_codigo(Proveedor(empresa=self.multivisas, nombre="Hotel Quito", tipo="HOTEL"), "PRV")
+        lista = reverse("crm:proveedores")
+        nombres = lambda **p: [x.nombre for x in self.client.get(lista, p).context["proveedores"]]  # noqa: E731
+        self.assertEqual(nombres(tipo="HOTEL"), ["Hotel Quito"])
+        self.assertEqual(nombres(q="avian"), ["Avianca"])
+        self.assertEqual(self.client.get(reverse("crm:proveedor_detalle", args=[hotel.pk])).status_code, 200)
+
+    # ------------------------------------------------------------------ empresas y permisos
+    def test_cada_empresa_ve_solo_su_crm(self):
+        lead_tyt = self.lead(empresa=self.tyt, nombres="De T&T")
+        cliente_tyt = self.cliente(empresa=self.tyt)
+        proveedor_tyt = servicios.guardar_con_codigo(Proveedor(empresa=self.tyt, nombre="Operador T&T"), "PRV")
+        rutas = [reverse("crm:lead_detalle", args=[lead_tyt.pk]), reverse("crm:lead_editar", args=[lead_tyt.pk]),
+                 reverse("crm:lead_convertir", args=[lead_tyt.pk]), reverse("crm:cliente_detalle", args=[cliente_tyt.pk]),
+                 reverse("crm:cliente_editar", args=[cliente_tyt.pk]), reverse("crm:proveedor_detalle", args=[proveedor_tyt.pk]),
+                 reverse("crm:proveedor_editar", args=[proveedor_tyt.pk])]
+        for ruta in rutas:
+            self.assertEqual(self.client.get(ruta).status_code, 404, ruta)
+        self.assertEqual(self.client.post(reverse("crm:lead_seguimiento", args=[lead_tyt.pk]),
+                                          {"nota": "x", "estado": "CONTACTADO"}).status_code, 404)
+        # Al cambiar de empresa se ven.
+        self.client.post(reverse("contabilidad:cambiar_empresa"), {"empresa": self.tyt.pk})
+        for ruta in rutas:
+            self.assertEqual(self.client.get(ruta).status_code, 200, ruta)
+        self.client.post(reverse("crm:lead_crear"), {"nombres": "Nuevo en T&T", "telefono": "0991112233",
+                                                     "interes": "VISA", "origen": "WEB"})
+        self.assertEqual(Lead.objects.get(nombres="Nuevo en T&T").empresa, self.tyt)
+
+    def test_el_vendedor_no_entra_al_crm(self):
+        lead = self.lead()
+        self.client.force_login(self.vendedor)
+        for ruta in (reverse("crm:leads"), reverse("crm:lead_crear"), reverse("crm:lead_detalle", args=[lead.pk]),
+                     reverse("crm:clientes"), reverse("crm:proveedores")):
+            self.assertEqual(self.client.get(ruta).status_code, 403, ruta)
+        self.client.logout()
+        self.assertEqual(self.client.get(reverse("crm:leads")).status_code, 302)
+
 # --------------------------------------------------------------------------- pantallas
 class PantallasTests(BaseContabilidad):
     def setUp(self):
@@ -644,7 +846,8 @@ class EstadosFinancierosTests(BaseContabilidad):
         self.assertContains(respuesta, "Cuadra: activo = pasivo + patrimonio")
         self.assertContains(respuesta, "3.400,00")
         respuesta = self.client.get(reverse("contabilidad:mayor_inicio"))
-        con_movimiento = {f.cuenta.codigo for f, _ in respuesta.context["con_movimiento"]}
+        # La vista arma una tarjeta por cuenta (antes `con_movimiento`); solo las de la empresa elegida.
+        con_movimiento = {t.cuenta.codigo for t in respuesta.context["tarjetas"]}
         self.assertIn("6.1.06", con_movimiento)
         self.assertNotIn("4.2.02", con_movimiento)  # movimiento de T&T
         cuenta = self.c["1.1.02.01"]

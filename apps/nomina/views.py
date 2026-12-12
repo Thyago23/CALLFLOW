@@ -287,7 +287,9 @@ def caja_fondo(request):
     if "," in texto:  # 1.234,56 o 170,50 (formato de Ecuador)
         texto = texto.replace(".", "").replace(",", ".")
     try:
-        valor = Decimal(texto)
+        valor = Decimal(texto).quantize(Decimal("0.01"))  # 1e309, NaN o Infinity: error controlado, no 500
+        if not valor.is_finite() or abs(valor) >= validadores.MONTO_MAXIMO:
+            raise ValueError
     except (ArithmeticError, ValueError):
         messages.error(request, "Escriba el fondo inicial como un número, por ejemplo 170 o 170,50.")
     else:

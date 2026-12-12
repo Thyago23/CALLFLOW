@@ -82,7 +82,7 @@ def acta_pdf(novedad) -> bytes:
         calculo._pdf_fila(pdf, ancho, f"Las multas y faltas del mes no superan el "
                                       f"{calculo._porcentaje(reglas['tope_penalizaciones_porcentaje'])} % del sueldo", "")
     numero, para_visto_bueno = numero_de_llamado(novedad, reglas), int(reglas.get("llamados_para_visto_bueno", 3))
-    calculo._pdf_fila(pdf, ancho, f"Llamados de atención en el último año (con este)", f"{numero} de {para_visto_bueno}", negrita=True)
+    calculo._pdf_fila(pdf, ancho, "Llamados de atención en el último año (con este)", f"{numero} de {para_visto_bueno}", negrita=True)
     if numero >= para_visto_bueno:
         pdf.ln(2)
         pdf.set_font("Helvetica", "B", 10)

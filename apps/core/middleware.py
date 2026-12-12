@@ -2,6 +2,7 @@
 
 from django.conf import settings
 from django.db import connection
+from django.http import HttpResponseBadRequest
 from django.shortcuts import redirect
 from django.urls import reverse
 
@@ -42,4 +43,25 @@ class CambioClaveObligatorioMiddleware:
             permitidas = {reverse("cambiar_clave"), reverse("logout")}
             if request.path not in permitidas and not request.path.startswith("/" + settings.STATIC_URL.lstrip("/")):
                 return redirect("cambiar_clave")
+        return self.get_response(request)
+
+
+class RechazarCaracterNuloMiddleware:
+    """
+    PostgreSQL no admite el carácter NUL (\\x00) en un texto: un filtro con «%00» en la dirección terminaba en
+    error 500 (ValueError de psycopg2). Ningún dato legítimo lo trae, así que se responde 400 antes de la vista.
+    Los formularios multipart (archivos) no se revisan aquí: sus campos de texto los validan los formularios de Django.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        datos = [request.GET]
+        if request.method == "POST" and request.content_type == "application/x-www-form-urlencoded":
+            datos.append(request.POST)
+        for consulta in datos:
+            for clave, valores in consulta.lists():
+                if "\x00" in clave or any("\x00" in v for v in valores):
+                    return HttpResponseBadRequest("La petición tiene caracteres no válidos.")
         return self.get_response(request)

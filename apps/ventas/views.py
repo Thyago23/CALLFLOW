@@ -12,7 +12,6 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.dateparse import parse_date
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
@@ -74,7 +73,7 @@ def formularios(request):
     estado = request.GET.get("estado", "")
     if estado in Estado.values:
         qs = qs.filter(estado=estado)
-    desde, hasta = parse_date(request.GET.get("desde") or ""), parse_date(request.GET.get("hasta") or "")
+    desde, hasta = validadores.fecha(request.GET.get("desde") or ""), validadores.fecha(request.GET.get("hasta") or "")
     if desde:
         qs = qs.filter(creado_en__date__gte=desde)
     if hasta:

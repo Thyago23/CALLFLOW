@@ -5,7 +5,7 @@ from unittest import mock
 from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -261,3 +261,54 @@ class BreaksProgramadosTests(BaseBreaks):
         self.assertContains(r, "Se canceló el break programado de las 10:30")
         self.client.force_login(self.luis.usuario)
         self.assertEqual(self.client.post(reverse("asistencia:programar_break"), {}).status_code, 403)
+
+
+class BreaksConcurrenciaTests(TransactionTestCase):
+    """
+    Auditoría (diciembre de 2026): con dos peticiones a la vez (doble clic), las dos veían «no hay break en curso»
+    —select_for_update no bloquea filas que no existen— y se creaban dos breaks con dos avisos a cada vendedor.
+    """
+
+    def test_dos_breaks_a_la_vez_solo_crean_uno(self):
+        import threading
+
+        from django.db import connection
+
+        call_command("inicializar_datos", verbosity=0)
+        coordinador = Usuario.objects.create_user("coord.concurrencia", None, "clave-segura-123", rol=Rol.ENCARGADO_CIERRE)
+        coordinador.user_permissions.add(Permission.objects.get(content_type__app_label="asistencia", codename="gestionar_breaks"))
+        u = Usuario.objects.create_user("vend.concurrencia", None, "clave-segura-123", rol=Rol.VENDEDOR)
+        e = Empleado.objects.create(identificacion="1710034065", nombres="Luis", apellidos="Prueba", usuario=u,
+                                    cargo=Cargo.objects.get(nombre="Asesor de ventas"), fecha_ingreso=date(2026, 1, 1))
+        RegistroAsistencia.objects.create(empleado=e, fecha=DIA, entrada=a_las(9, 0))
+
+        barrera = threading.Barrier(2)
+        original = breaks.participantes
+
+        def participantes_lento(ahora):
+            try:  # sin el bloqueo, los dos hilos llegan aquí; con él, el segundo espera al primero
+                barrera.wait(timeout=2)
+            except threading.BrokenBarrierError:
+                pass
+            return original(ahora)
+
+        resultados = []
+
+        def dar():
+            try:
+                breaks.dar_break(coordinador, 15, ahora=a_las(10, 30))
+                resultados.append("ok")
+            except ValidationError as error:
+                resultados.append(" ".join(error.messages))
+            finally:
+                connection.close()
+
+        with mock.patch.object(breaks, "participantes", participantes_lento):
+            hilos = [threading.Thread(target=dar) for _ in range(2)]
+            for h in hilos:
+                h.start()
+            for h in hilos:
+                h.join(timeout=30)
+        self.assertEqual(Descanso.objects.count(), 1, resultados)
+        self.assertEqual(resultados.count("ok"), 1, resultados)
+        self.assertEqual(Notificacion.objects.filter(destinatario=u).count(), 1)

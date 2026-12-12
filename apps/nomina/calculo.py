@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
+from django.utils import timezone
 from django.conf import settings
 from django.db.models import Q, Sum
 
@@ -58,7 +59,7 @@ def parametros(codigo: str, fecha: date) -> dict:
 
 
 def sueldo_base_por_defecto(fecha: date | None = None) -> Decimal:
-    monto = parametros("SUELDO_BASE", fecha or date.today()).get("monto")
+    monto = parametros("SUELDO_BASE", fecha or timezone.localdate()).get("monto")
     return _dinero(monto) if monto else Decimal("400.00")
 
 
@@ -242,10 +243,10 @@ def ultimo_dia(anio: int, mes: int) -> date:
     return date(anio, mes, calendar.monthrange(anio, mes)[1])
 
 
-def estimar_mes(empleado, anio: int, mes: int) -> Estimacion:
+def estimar_mes(empleado, anio: int, mes: int, reglas: dict | None = None) -> Estimacion:
     """
     Calcula el rol del mes: sueldo proporcional, comisión, multas por atraso y faltas (con tope), multas manuales y
-    anticipos.
+    anticipos. `reglas`: las PENALIZACIONES vigentes al cierre del mes, si ya se leyeron (nómina completa).
     """
     from apps.asistencia.models import NovedadAsistencia
     from apps.core.cuentas import rol_para_cargo
@@ -255,7 +256,8 @@ def estimar_mes(empleado, anio: int, mes: int) -> Estimacion:
     from apps.ventas.models import EstadoProduccion, RegistroProduccion
 
     inicio, fin = date(anio, mes, 1), ultimo_dia(anio, mes)
-    reglas = parametros("PENALIZACIONES", fin)
+    if reglas is None:
+        reglas = parametros("PENALIZACIONES", fin)
     sueldo = salario_vigente(empleado, fin)
     es_vendedor = rol_para_cargo(empleado.cargo.nombre) == Rol.VENDEDOR
 
@@ -379,7 +381,8 @@ def dias_trabajados(empleado, anio: int, mes: int, faltas_injustificadas: int) -
     if desde > inicio:
         dias -= min(desde.day, DIAS_DEL_MES) - 1  # quien entra el 31 trabaja al menos un día
     if hasta < fin:
-        dias -= min(DIAS_DEL_MES, fin.day) - hasta.day
+        # Mes comercial: quien sale el día N trabajó N días (también en febrero, que cuenta 30 y no 28).
+        dias -= DIAS_DEL_MES - min(hasta.day, DIAS_DEL_MES)
     return max(dias - faltas_injustificadas, 0)
 
 
@@ -456,7 +459,8 @@ class ResumenNomina:
 
 
 def nomina_del_mes(anio: int, mes: int) -> ResumenNomina:
-    return ResumenNomina([estimar_mes(e, anio, mes) for e in empleados_del_mes(anio, mes)])
+    reglas = parametros("PENALIZACIONES", ultimo_dia(anio, mes))  # las mismas para todos: una consulta, no una por empleado
+    return ResumenNomina([estimar_mes(e, anio, mes, reglas) for e in empleados_del_mes(anio, mes)])
 
 
 # --------------------------------------------------------------------------- rol de pagos en PDF

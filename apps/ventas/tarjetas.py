@@ -15,6 +15,7 @@ from datetime import date
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.utils import timezone
 
 @dataclass(frozen=True)
 class Marca:
@@ -107,7 +108,7 @@ def validar_caducidad(texto: str, hoy: date | None = None) -> tuple[int, int]:
     anio += 2000 if anio < 100 else 0
     if not 1 <= mes <= 12:
         raise ValidationError("El mes de caducidad debe estar entre 01 y 12.")
-    hoy = hoy or date.today()
+    hoy = hoy or timezone.localdate()
     if (anio, mes) < (hoy.year, hoy.month):
         raise ValidationError("La tarjeta está caducada.")
     if anio > hoy.year + 20:

@@ -1,4 +1,5 @@
-Django>=5.2,<6.0
+# 5.2.20 corrige 7 CVE de 5.2.19 (auditoría de diciembre de 2026): no bajar de esa versión.
+Django>=5.2.20,<6.0
 psycopg2-binary>=2.9
 pypdf>=5.0
 fpdf2>=2.7

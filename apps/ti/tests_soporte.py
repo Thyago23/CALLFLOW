@@ -178,6 +178,161 @@ class MesaAyudaTests(BaseTI):
             ComentarioTicket.objects.filter(pk=comentario.pk).delete()
 
 
+
+class MesaAyudaVistasTests(BaseTI):
+    """Auditoría (diciembre de 2026): las pantallas de la mesa de ayuda de punta a punta (bandeja, filtros, formularios)."""
+
+    def ticket(self, usuario=None, **extra):
+        datos = {"titulo": "Sin audio", "categoria": "AUDIO", "prioridad": "MEDIA"} | extra
+        return soporte.crear_ticket(usuario=usuario or self.vendedor, **datos)
+
+    def ver(self, **params):
+        return self.client.get(reverse("soporte:inicio"), params)
+
+    def test_bandeja_de_ti_filtra_por_vista(self):
+        mio = self.ticket(titulo="Asignado a Santiago")
+        soporte.gestionar(mio, self.santiago, estado="EN_PROCESO", prioridad="MEDIA", asignado_a=self.santiago)
+        de_nicolas = self.ticket(titulo="Asignado a Nicolas")
+        soporte.gestionar(de_nicolas, self.nicolas, estado="EN_PROCESO", prioridad="MEDIA", asignado_a=self.nicolas)
+        resuelto = self.ticket(titulo="Ya resuelto")
+        soporte.gestionar(resuelto, self.santiago, estado="RESUELTO", prioridad="MEDIA", solucion="Diadema nueva")
+        vencido = self.ticket(titulo="Plazo vencido")
+        Ticket.objects.filter(pk=vencido.pk).update(limite_respuesta=timezone.now() - timedelta(hours=1),
+                                                    limite_solucion=timezone.now() - timedelta(minutes=5))
+        cerrado = self.ticket(titulo="Cerrado hace tiempo")
+        soporte.gestionar(cerrado, self.santiago, estado="CERRADO", prioridad="MEDIA", solucion="Listo")
+
+        casos = {
+            "activos": ({"Asignado a Santiago", "Asignado a Nicolas", "Plazo vencido"}, {"Ya resuelto", "Cerrado hace tiempo"}),
+            "mios": ({"Asignado a Santiago"}, {"Asignado a Nicolas", "Plazo vencido", "Ya resuelto"}),
+            "por_confirmar": ({"Ya resuelto"}, {"Asignado a Santiago", "Plazo vencido"}),
+            "vencidos": ({"Plazo vencido"}, {"Asignado a Santiago", "Ya resuelto"}),
+            "cualquier-cosa": ({"Asignado a Santiago", "Ya resuelto", "Cerrado hace tiempo", "Plazo vencido"}, set()),
+        }
+        for vista, (estan, no_estan) in casos.items():
+            pagina = self.ver(ver=vista)
+            self.assertEqual(pagina.status_code, 200, vista)
+            titulos = {t.titulo for t in pagina.context["pagina"]}
+            self.assertTrue(estan <= titulos, f"{vista}: faltan {estan - titulos}")
+            self.assertFalse(no_estan & titulos, f"{vista}: sobran {no_estan & titulos}")
+        self.assertEqual(self.ver(ver="otra").context["ver"], "todos")
+
+    def test_bandeja_busca_por_texto_numero_y_categoria(self):
+        audio = self.ticket(titulo="Diadema rota")
+        internet = self.ticket(titulo="Sin conexión", categoria="INTERNET", descripcion="Cable suelto")
+        titulos = lambda **p: {t.titulo for t in self.ver(**p).context["pagina"]}  # noqa: E731
+        self.assertEqual(titulos(ver="todos", q="cable"), {"Sin conexión"})
+        self.assertEqual(titulos(ver="todos", q="Mora"), {"Diadema rota", "Sin conexión"})  # apellido de quien reportó
+        self.assertEqual(titulos(ver="todos", q=internet.numero), {"Sin conexión"})  # SOP-00002
+        self.assertEqual(titulos(ver="todos", q=str(audio.pk)), {"Diadema rota"})
+        self.assertEqual(titulos(ver="todos", categoria="INTERNET"), {"Sin conexión"})
+        self.assertEqual(titulos(ver="todos", categoria="NO-EXISTE"), {"Diadema rota", "Sin conexión"})
+        self.assertEqual(self.ver(dias="7").context["dias"], 7)
+        self.assertEqual(self.ver(dias="999").context["dias"], 30)
+
+    def test_mis_reportes_muestra_solo_los_propios_y_los_por_confirmar(self):
+        propio = self.ticket(titulo="Mi diadema")
+        soporte.gestionar(propio, self.santiago, estado="RESUELTO", prioridad="MEDIA", solucion="Cambiada")
+        self.ticket(usuario=self.admin, titulo="Impresora del jefe")
+        self.client.force_login(self.vendedor)
+        pagina = self.ver()
+        self.assertEqual([t.titulo for t in pagina.context["pagina"]], ["Mi diadema"])
+        self.assertEqual(pagina.context["por_confirmar"], 1)
+        self.assertTemplateUsed(pagina, "soporte/mis_reportes.html")
+
+    def test_comentar_desde_la_pantalla(self):
+        ticket = self.ticket()
+        url = reverse("soporte:detalle", args=[ticket.pk])
+        self.client.force_login(self.vendedor)
+        self.assertRedirects(self.client.post(url, {"texto": "¿Alguna novedad?"}), url)
+        # Quien reportó no puede marcar notas internas: el campo no existe para él y se guarda como visible.
+        self.client.post(url, {"texto": "Intento de nota interna", "interno": "on"})
+        self.assertFalse(ticket.comentarios.filter(interno=True).exists())
+        self.client.force_login(self.santiago)
+        self.client.post(url, {"texto": "Revisar el cable", "interno": "on"})
+        self.assertTrue(ticket.comentarios.filter(texto="Revisar el cable", interno=True).exists())
+        self.assertContains(self.client.get(url), "Revisar el cable")
+        self.client.force_login(self.vendedor)
+        self.assertNotContains(self.client.get(url), "Revisar el cable")
+        # Mensaje vacío: no se guarda nada y la pantalla vuelve a mostrarse.
+        antes = ticket.comentarios.count()
+        self.assertEqual(self.client.post(url, {"texto": ""}).status_code, 200)
+        self.assertEqual(ticket.comentarios.count(), antes)
+
+    def test_comentar_un_reporte_cerrado_muestra_el_error(self):
+        ticket = self.ticket()
+        soporte.gestionar(ticket, self.santiago, estado="CERRADO", prioridad="MEDIA", solucion="Listo")
+        self.client.force_login(self.vendedor)
+        respuesta = self.client.post(reverse("soporte:detalle", args=[ticket.pk]), {"texto": "Hola"}, follow=True)
+        self.assertEqual(len(respuesta.context["messages"]), 1)
+        self.assertFalse(ticket.comentarios.filter(texto="Hola").exists())
+        self.assertFalse(respuesta.context["puede_escribir"])
+
+    def test_gestionar_desde_la_pantalla(self):
+        equipo = Equipo.objects.create(codigo="EQ-0200", tipo="ESCRITORIO")
+        ticket = self.ticket()
+        url = reverse("soporte:gestionar", args=[ticket.pk])
+        self.client.force_login(self.santiago)
+        respuesta = self.client.post(url, {"estado": "EN_PROCESO", "prioridad": "ALTA", "asignado_a": self.nicolas.pk,
+                                           "equipo": equipo.pk, "nota": "Voy en 10 minutos"})
+        self.assertRedirects(respuesta, reverse("soporte:detalle", args=[ticket.pk]))
+        ticket.refresh_from_db()
+        self.assertEqual((ticket.estado, ticket.prioridad, ticket.asignado_a, ticket.equipo),
+                         ("EN_PROCESO", "ALTA", self.nicolas, equipo))
+        # Resolver sin solución: la regla se explica, no cambia nada.
+        respuesta = self.client.post(url, {"estado": "RESUELTO", "prioridad": "ALTA"}, follow=True)
+        self.assertEqual(len(respuesta.context["messages"]), 1)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, "EN_PROCESO")
+        # Datos inválidos (estado inexistente, responsable que no es de TI): error en pantalla, sin error 500.
+        for datos in ({"estado": "INVENTADO", "prioridad": "ALTA"}, {"estado": "EN_PROCESO", "prioridad": "ALTA",
+                                                                      "asignado_a": self.vendedor.pk}):
+            respuesta = self.client.post(url, datos, follow=True)
+            self.assertEqual(respuesta.status_code, 200)
+            self.assertTrue(respuesta.context["messages"])
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.asignado_a, self.nicolas)
+        # El detalle de TI muestra los otros reportes del mismo equipo.
+        otro = self.ticket(titulo="Otra vez sin audio")
+        Ticket.objects.filter(pk=otro.pk).update(equipo=equipo)
+        detalle = self.client.get(reverse("soporte:detalle", args=[ticket.pk]))
+        self.assertEqual([t.pk for t in detalle.context["otros_del_equipo"]], [otro.pk])
+
+    def test_confirmar_valida_la_respuesta_y_quien_confirma(self):
+        ticket = self.ticket()
+        soporte.gestionar(ticket, self.santiago, estado="RESUELTO", prioridad="MEDIA", solucion="Listo")
+        url = reverse("soporte:confirmar", args=[ticket.pk])
+        self.client.force_login(self.vendedor)
+        respuesta = self.client.post(url, {"solucionado": "quizas"}, follow=True)
+        self.assertContains(respuesta, "Elija si quedó solucionado o no")
+        # Otra persona (ni TI ni quien reportó) no puede confirmar.
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.post(url, {"solucionado": "si"}).status_code, 403)
+        # TI ve el reporte, pero confirmar le corresponde a quien reportó.
+        self.client.force_login(self.santiago)
+        self.client.post(url, {"solucionado": "si"})
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, "RESUELTO")
+        self.client.force_login(self.vendedor)
+        self.client.post(url, {"solucionado": "si"})
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, "CERRADO")
+        # Ya cerrado: confirmar otra vez no cambia nada ni da error.
+        respuesta = self.client.post(url, {"solucionado": "no"}, follow=True)
+        self.assertEqual(respuesta.status_code, 200)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.estado, "CERRADO")
+
+    def test_solo_con_sesion_y_metodos_correctos(self):
+        ticket = self.ticket()
+        self.client.logout()
+        for nombre, args in (("inicio", []), ("crear", []), ("detalle", [ticket.pk])):
+            self.assertEqual(self.client.get(reverse(f"soporte:{nombre}", args=args)).status_code, 302)
+        self.client.force_login(self.santiago)
+        for nombre in ("gestionar", "confirmar"):
+            self.assertEqual(self.client.get(reverse(f"soporte:{nombre}", args=[ticket.pk])).status_code, 405)
+        self.assertEqual(self.client.get(reverse("soporte:detalle", args=[999999])).status_code, 404)
+
 # --------------------------------------------------------------------------- licencias y servicios
 class LicenciasTests(BaseTI):
     def test_registrar_desde_la_pagina(self):

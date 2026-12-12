@@ -68,6 +68,18 @@ def _usuarios_coordinadores(descanso: Descanso):
     return destinatarios.values()
 
 
+def _bloquear_breaks() -> None:
+    """
+    Un solo break a la vez: select_for_update no bloquea filas que todavía no existen, así que dos peticiones
+    simultáneas (doble clic, o un break inmediato y uno programado) veían «no hay break en curso» y creaban dos.
+    El candado dura hasta el fin de la transacción.
+    """
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(hashtext('callflow_breaks'))")
+
+
 @transaction.atomic
 def dar_break(usuario, minutos: int, mensaje: str = "", ahora: datetime | None = None) -> Descanso:
     """El coordinador da un break ahora a los vendedores con la jornada abierta."""
@@ -76,6 +88,7 @@ def dar_break(usuario, minutos: int, mensaje: str = "", ahora: datetime | None =
     if not 1 <= int(minutos) <= DURACION_MAXIMA:
         raise ValidationError(f"El break debe durar entre 1 y {DURACION_MAXIMA} minutos.")
     ahora = ahora or timezone.now()
+    _bloquear_breaks()
     actual = Descanso.objects.select_for_update().filter(fin__gt=ahora).first()
     if actual:
         raise ValidationError(f"Ya hay un break en curso hasta las {timezone.localtime(actual.fin):%H:%M}.")
@@ -272,6 +285,7 @@ def _empezar(p: DescansoProgramado, ahora: datetime) -> None:
     """Inicia el break programado, o lo omite si ya no tiene sentido darlo."""
     if ahora >= p.fin:
         return _omitir(p, "Nadie tenía CALLFLOW abierto a esa hora y el horario del break ya pasó.")
+    _bloquear_breaks()
     if Descanso.objects.select_for_update().filter(fin__gt=p.programado_para, inicio__lte=ahora).exists():
         return _omitir(p, "A esa hora ya había otro break en curso.")
     vendedores = list(participantes(ahora))

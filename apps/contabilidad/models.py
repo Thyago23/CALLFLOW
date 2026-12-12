@@ -15,6 +15,7 @@ caja que no queda en negativo, todo de la misma empresa) las garantiza la base d
 from datetime import date
 from decimal import Decimal
 
+from django.utils import timezone
 from django.conf import settings
 from django.db import models
 from django.db.models import F, Q
@@ -186,7 +187,7 @@ class Lead(ModeloBase):
 
     @property
     def contacto_vencido(self) -> bool:
-        return self.abierto and self.proximo_contacto is not None and self.proximo_contacto < date.today()
+        return self.abierto and self.proximo_contacto is not None and self.proximo_contacto < timezone.localdate()
 
     def __str__(self):
         return self.nombres
@@ -580,7 +581,7 @@ class ActivoFijo(ModeloBase):
         """Línea recta por meses completos desde la compra. None si falta la fecha o la vida útil."""
         if not (self.fecha_compra and self.vida_util_anios):
             return None
-        al = al or date.today()
+        al = al or timezone.localdate()
         meses = max(0, (al.year - self.fecha_compra.year) * 12 + al.month - self.fecha_compra.month)
         meses = min(meses, self.vida_util_anios * 12)
         return (self.costo * meses / (self.vida_util_anios * 12)).quantize(Decimal("0.01"))

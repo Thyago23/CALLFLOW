@@ -111,6 +111,17 @@ class DiasTrabajadosTests(BaseReportes):
         self.assertEqual(calculo.dias_trabajados(e, 2026, 3, 0), 10)  # salió el 10
         self.assertEqual(calculo.dias_trabajados(e, 2026, 4, 0), 0)
 
+    def test_salida_en_febrero_cuenta_los_dias_del_mes_comercial(self):
+        """Regresión: en febrero (28 días) quien salía el 14 cobraba 16 días en vez de 14."""
+        e = Empleado.objects.get(identificacion="1712345675")
+        e.fecha_ingreso, e.fecha_salida = date(2025, 1, 5), date(2026, 2, 14)
+        self.assertEqual(calculo.dias_trabajados(e, 2026, 2, 0), 14)
+        e.fecha_salida = date(2024, 2, 20)  # año bisiesto
+        e.fecha_ingreso = date(2024, 2, 10)  # entra y sale el mismo mes: del 10 al 20
+        self.assertEqual(calculo.dias_trabajados(e, 2024, 2, 0), 11)
+        e.fecha_ingreso, e.fecha_salida = date(2026, 1, 5), date(2026, 3, 30)
+        self.assertEqual(calculo.dias_trabajados(e, 2026, 3, 0), 30)  # salió el 30 de un mes de 31: mes completo
+
 
 class CajaChicaReglasTests(BaseReportes):
     def test_saldo_y_reporte_con_saldo_acumulado(self):
@@ -250,6 +261,10 @@ class CajaChicaVistasTests(BaseReportes):
         self.assertContains(self.client.post(url, {"mes": mes, "valor": "150"}, follow=True), "quedaría negativo")
         self.assertEqual(caja.del_mes(self.hoy.year, self.hoy.month).fondo_inicial, D("200.50"))
         self.assertContains(self.client.post(url, {"mes": mes, "valor": "abc"}, follow=True), "como un número")
+        # Auditoría (diciembre de 2026): 1e309 o más de 12 dígitos daban error 500 en vez del aviso.
+        for valor in ("1e309", "10000000000", "Infinity", "NaN"):
+            self.assertContains(self.client.post(url, {"mes": mes, "valor": valor}, follow=True), "como un número", msg_prefix=valor)
+        self.assertEqual(caja.del_mes(self.hoy.year, self.hoy.month).fondo_inicial, D("200.50"))
         self.client.force_login(self.vendedor)
         self.assertEqual(self.client.post(url, {"mes": mes, "valor": "1"}).status_code, 403)
 

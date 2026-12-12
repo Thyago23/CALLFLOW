@@ -9,9 +9,9 @@ from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
+from apps.core import validadores
 from . import duracion, lista_utiles, servicios
 from .forms import (CargarListaForm, CompraEditarForm, CompraForm, CompraRapidaForm, FilaPlanillaForm, MaterialForm,
                     MovimientoForm, MovimientoRapidoForm, NuevaFilaPlanillaForm)
@@ -295,7 +295,7 @@ def movimientos(request):
     material = request.GET.get("material", "")
     if material.isdigit():
         qs = qs.filter(material_id=int(material))
-    desde, hasta = parse_date(request.GET.get("desde") or ""), parse_date(request.GET.get("hasta") or "")
+    desde, hasta = validadores.fecha(request.GET.get("desde") or ""), validadores.fecha(request.GET.get("hasta") or "")
     if desde:
         qs = qs.filter(fecha__date__gte=desde)
     if hasta:
