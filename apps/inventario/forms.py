@@ -84,7 +84,7 @@ class MovimientoForm(MovimientoRapidoForm):
         super().__init__(*args, **kwargs)
         self.fields["material"].queryset = Material.objects.filter(activo=True).select_related("categoria").order_by("nombre")
         self.fields["material"].label_from_instance = lambda m: f"{m.nombre} ({m.codigo})"
-        self.fields["material"].widget.attrs["class"] = "form-select"
+        self.fields["material"].widget.attrs.update({"class": "form-select", "aria-label": "Material"})
 
 
 class CargarListaForm(FormularioEstilizado, forms.Form):
