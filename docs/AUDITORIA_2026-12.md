@@ -51,6 +51,8 @@ no fallas de diseño. Todos los errores críticos y altos verificados quedaron c
 
 - `apps/core/tests_matriz_acceso.py`: acceso por rol a todas las rutas, sin errores 500, filtros inválidos (fuzz GET), **datos basura en todos los formularios (fuzz POST)** y carácter nulo.
 - Concurrencia real de breaks (dos hilos con barrera).
+- CRM (`CrmPantallasTests`, 10 pruebas): alta, edición con control de concurrencia, filtros, seguimiento, conversión en cliente, clientes, proveedores, separación por empresa y permisos.
+- Mesa de ayuda (`MesaAyudaVistasTests`, 8 pruebas): bandeja de TI con todos sus filtros y búsqueda, mis reportes, comentarios y notas internas, gestión y confirmación desde la pantalla, datos inválidos y métodos.
 - Regresiones: días de salida en febrero, zona horaria, montos fuera de rango en metas y caja chica, destinos push no permitidos.
 
 ## 5. Pendientes y recomendaciones (no bloquean)
@@ -60,7 +62,7 @@ no fallas de diseño. Todos los errores críticos y altos verificados quedaron c
 3. **Nómina**: el cálculo hace unas 10 consultas por empleado (unas 450 para 43 empleados). Es aceptable en la red local; reescribirlo por lotes es un cambio grande sobre cálculos de dinero y no se hizo sin necesidad.
 4. **Importación y reparto de bases** (`POST /ventas/bases/`): unas 40 consultas repetidas por operación. Es poco frecuente, así que es de prioridad baja.
 5. La revisión periódica de salidas consulta horarios empleado por empleado, pero solo una vez cada 5 minutos para todo el sistema, así que el impacto es despreciable.
-6. Cobertura más baja: CRM de contabilidad (`views_crm.py`, 67 %) y soporte de TI (`views_soporte.py`, 68 %). Conviene ampliar sus pruebas. `verificar_bd` no lo cubre la suite, pero se ejecutó a mano y pasa.
+6. ~~Cobertura baja en CRM y soporte de TI~~: **resuelto** con 18 pruebas nuevas de pantallas (CRM 67 % → 95 %, soporte 68 % → 98 %), verificadas con mutaciones: al romper a propósito la separación por empresa y el filtro «asignados a mí», las pruebas fallan. `verificar_bd` no lo cubre la suite, pero se ejecutó a mano y pasa.
 7. `ruff` B905 (`zip()` sin `strict=`): estilo, sin errores reales. El B023 de `lista_utiles.py` es un falso positivo.
 
 ## 6. Cómo se probó
