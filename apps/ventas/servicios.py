@@ -15,7 +15,7 @@ from decimal import Decimal
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import BigIntegerField, Case, F, Q, Value, When
 from django.urls import reverse
 from django.utils import timezone
 
@@ -461,15 +461,22 @@ def rechazar_solicitud(solicitud: SolicitudBase, usuario, motivo: str) -> Solici
 @transaction.atomic
 def asignar_base(base: BaseComercial, vendedores, usuario, cantidad: int | None = None) -> int:
     """Asigna la base y reparte sus contactos libres entre los vendedores (SCRUM-94). Devuelve cuántos vendedores son nuevos."""
-    nuevos = [v for v in vendedores if not AsignacionBase.objects.filter(base=base, vendedor=v).exists()]
+    vendedores = list(vendedores)
+    # Una consulta por paso, no una por vendedor (con 40 vendedores eran unas 160).
+    ya_asignados = set(AsignacionBase.objects.filter(base=base, vendedor__in=vendedores).values_list("vendedor_id", flat=True))
+    nuevos = [v for v in vendedores if v.pk not in ya_asignados]
     AsignacionBase.objects.bulk_create([AsignacionBase(base=base, vendedor=v, asignada_por=usuario) for v in nuevos])
-    repartidos = repartir(base, list(vendedores), cantidad)
+    repartidos = repartir(base, vendedores, cantidad)
+    avisos = []
     for v in vendedores:
-        if v.usuario_id and (v in nuevos or repartidos.get(v.pk)):
+        if v.usuario_id and (v.pk not in ya_asignados or repartidos.get(v.pk)):
             n = repartidos.get(v.pk, 0)
-            _notificar([v.usuario], titulo=f"Se le asignó la base «{base.nombre}»" + (f": {n} contactos" if n else ""),
-                       mensaje="Categorícelos en Bases comerciales → Mis contactos." if n else "",
-                       url=reverse("ventas:mis_contactos") + (f"?base={base.pk}" if n else ""), tipo=Notificacion.Tipo.SOLICITUD_BASE)
+            avisos.append(Notificacion(
+                destinatario_id=v.usuario_id, tipo=Notificacion.Tipo.SOLICITUD_BASE,
+                titulo=(f"Se le asignó la base «{base.nombre}»" + (f": {n} contactos" if n else ""))[:150],
+                mensaje="Categorícelos en Bases comerciales → Mis contactos." if n else "",
+                url=reverse("ventas:mis_contactos") + (f"?base={base.pk}" if n else "")))
+    Notificacion.objects.bulk_create(avisos)
     return len(nuevos)
 
 
@@ -669,14 +676,17 @@ def repartir(base: BaseComercial, vendedores: list, cantidad: int | None = None)
     if cantidad:
         libres = libres[:cantidad * len(vendedores)]
     por_vendedor, resto = divmod(len(libres), len(vendedores))
-    ahora, inicio, recibidos = timezone.now(), 0, {}
+    inicio, recibidos, reparto = 0, {}, []
     for i, vendedor in enumerate(vendedores):
         tope = min(cantidad, len(libres) - inicio) if cantidad else por_vendedor + (1 if i < resto else 0)
         ids = libres[inicio:inicio + tope]
         inicio += tope
         if ids:
-            RegistroBase.objects.filter(pk__in=ids).update(vendedor=vendedor, asignado_en=ahora)
+            reparto.append(When(pk__in=ids, then=Value(vendedor.pk)))
             recibidos[vendedor.pk] = len(ids)
+    if reparto:  # un solo UPDATE para todos los vendedores
+        RegistroBase.objects.filter(pk__in=libres[:inicio]).update(
+            vendedor_id=Case(*reparto, output_field=BigIntegerField()), asignado_en=timezone.now())
     return recibidos
 
 

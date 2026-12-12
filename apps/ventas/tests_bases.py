@@ -502,3 +502,63 @@ class AyudaEntreAsesoresTests(BaseVentas):
         self.assertEqual(self.client.post(reverse("ventas:responder_ayuda", args=[s.pk]), {"accion": "aceptar"}, follow=True).status_code, 200)
         s.refresh_from_db()
         self.assertEqual(s.estado, "CANCELADA")  # ya no se puede aceptar
+
+
+def cedula_valida(n: int) -> str:
+    """Cédula de Pichincha (17) con su dígito verificador (módulo 10)."""
+    base = f"17{n:07d}"
+    suma = sum((d * 2 - 9 if d * 2 > 9 else d * 2) if i % 2 == 0 else d for i, d in enumerate(map(int, base)))
+    return base + str((10 - suma % 10) % 10)
+
+
+class RepartoPorLotesTests(BaseVentas):
+    """
+    Auditoría (diciembre de 2026): asignar una base a N vendedores hacía unas 4 consultas por vendedor (¿ya la tenía?,
+    su usuario, el reparto y el aviso). Ahora son las mismas consultas para 2 o para 40 vendedores.
+    """
+
+    def vendedores(self, cuantos, desde=0):
+        from apps.core.models import Rol
+
+        return [self.persona(f"vend.lote{n}", "Vende", f"Lote {n}", Rol.VENDEDOR, cedula_valida(500 + n), "Asesor de ventas").empleado
+                for n in range(desde, desde + cuantos)]
+
+    def asignar(self, base, vendedores, cantidad=None):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as consultas:
+            servicios.asignar_base(base, vendedores, self.ana, cantidad)
+        return len(consultas)
+
+    def test_reparto_en_orden_y_avisos(self):
+        base = servicios.importar_base("Lote", "", csv_simple(23), self.ana)
+        vendedores = self.vendedores(7)
+        self.assertEqual(servicios.asignar_base(base, vendedores, self.ana), 7)
+        # 23 contactos entre 7: los dos primeros reciben 4 y el resto 3, en el orden del archivo.
+        filas = list(RegistroBase.objects.filter(base=base).order_by("fila", "pk").values_list("vendedor_id", flat=True))
+        esperado = [v.pk for v, n in zip(vendedores, [4, 4, 3, 3, 3, 3, 3]) for _ in range(n)]
+        self.assertEqual(filas, esperado)
+        avisos = {a.destinatario_id: a.titulo for a in Notificacion.objects.filter(tipo=Notificacion.Tipo.SOLICITUD_BASE)}
+        self.assertEqual(avisos, {v.usuario_id: f"Se le asignó la base «Lote»: {n} contactos"
+                                  for v, n in zip(vendedores, [4, 4, 3, 3, 3, 3, 3])})
+        # Otra vez a los mismos (ya no quedan libres): nadie es nuevo y no hay avisos nuevos.
+        self.assertEqual(servicios.asignar_base(base, vendedores, self.ana), 0)
+        self.assertEqual(Notificacion.objects.filter(tipo=Notificacion.Tipo.SOLICITUD_BASE).count(), 7)
+        # Uno nuevo sin contactos libres: se le asigna la base y se le avisa sin cantidad.
+        nuevo = self.vendedores(1, desde=50)[0]
+        self.assertEqual(servicios.asignar_base(base, vendedores + [nuevo], self.ana), 1)
+        self.assertEqual(Notificacion.objects.get(destinatario_id=nuevo.usuario_id).titulo, "Se le asignó la base «Lote»")
+
+    def test_por_cantidad_deja_el_resto_libre(self):
+        base = servicios.importar_base("Lote", "", csv_simple(10), self.ana)
+        vendedores = self.vendedores(3)
+        servicios.asignar_base(base, vendedores, self.ana, cantidad=2)
+        self.assertEqual([RegistroBase.objects.filter(base=base, vendedor=v).count() for v in vendedores], [2, 2, 2])
+        self.assertEqual(RegistroBase.objects.filter(base=base, vendedor__isnull=True).count(), 4)
+        self.assertEqual(RegistroBase.objects.filter(base=base, vendedor__isnull=False, asignado_en__isnull=True).count(), 0)
+
+    def test_las_consultas_no_crecen_con_los_vendedores(self):
+        pocos = self.asignar(servicios.importar_base("A", "", csv_simple(30), self.ana), self.vendedores(2))
+        muchos = self.asignar(servicios.importar_base("B", "", csv_simple(30, desde=50), self.ana), self.vendedores(8, desde=10))
+        self.assertEqual(pocos, muchos)
