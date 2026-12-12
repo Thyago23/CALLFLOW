@@ -243,10 +243,10 @@ def ultimo_dia(anio: int, mes: int) -> date:
     return date(anio, mes, calendar.monthrange(anio, mes)[1])
 
 
-def estimar_mes(empleado, anio: int, mes: int) -> Estimacion:
+def estimar_mes(empleado, anio: int, mes: int, reglas: dict | None = None) -> Estimacion:
     """
     Calcula el rol del mes: sueldo proporcional, comisión, multas por atraso y faltas (con tope), multas manuales y
-    anticipos.
+    anticipos. `reglas`: las PENALIZACIONES vigentes al cierre del mes, si ya se leyeron (nómina completa).
     """
     from apps.asistencia.models import NovedadAsistencia
     from apps.core.cuentas import rol_para_cargo
@@ -256,7 +256,8 @@ def estimar_mes(empleado, anio: int, mes: int) -> Estimacion:
     from apps.ventas.models import EstadoProduccion, RegistroProduccion
 
     inicio, fin = date(anio, mes, 1), ultimo_dia(anio, mes)
-    reglas = parametros("PENALIZACIONES", fin)
+    if reglas is None:
+        reglas = parametros("PENALIZACIONES", fin)
     sueldo = salario_vigente(empleado, fin)
     es_vendedor = rol_para_cargo(empleado.cargo.nombre) == Rol.VENDEDOR
 
@@ -458,7 +459,8 @@ class ResumenNomina:
 
 
 def nomina_del_mes(anio: int, mes: int) -> ResumenNomina:
-    return ResumenNomina([estimar_mes(e, anio, mes) for e in empleados_del_mes(anio, mes)])
+    reglas = parametros("PENALIZACIONES", ultimo_dia(anio, mes))  # las mismas para todos: una consulta, no una por empleado
+    return ResumenNomina([estimar_mes(e, anio, mes, reglas) for e in empleados_del_mes(anio, mes)])
 
 
 # --------------------------------------------------------------------------- rol de pagos en PDF

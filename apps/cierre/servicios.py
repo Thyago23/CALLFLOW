@@ -438,7 +438,7 @@ def _mes_anterior(anio: int, mes: int) -> tuple[int, int]:
 
 
 def metas_del_mes(anio: int, mes: int) -> list[dict]:
-    metas = {m.vendedor_id: m for m in MetaMensual.objects.filter(anio=anio, mes=mes)}
+    metas = {m.vendedor_id: m for m in MetaMensual.objects.filter(anio=anio, mes=mes).select_related("definida_por")}
     vendedores = list(vendedores_activos())
     ids = {v.pk for v in vendedores}
     vendedores += list(Empleado.objects.filter(pk__in=set(metas) - ids))  # vendedores ya inactivos con meta
