@@ -1,9 +1,10 @@
 """Formularios de personal: ficha del empleado, documentos, observaciones, sueldo y equipo."""
 
 import json
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal
 
+from django.utils import timezone
 from django import forms
 from django.core.exceptions import ValidationError
 from django.db.models import Q
@@ -78,7 +79,7 @@ class EmpleadoForm(forms.ModelForm):
         self.fields["cargo"].empty_label = "Seleccione un cargo"
         self.fields["telefono"].required = True  # el contacto principal es obligatorio
         if not self.is_bound:
-            self.initial.setdefault("fecha_ingreso", date.today())
+            self.initial.setdefault("fecha_ingreso", timezone.localdate())
         for nombre, campo in self.fields.items():
             clase = "form-select" if isinstance(campo.widget, forms.Select) else "form-control"
             campo.widget.attrs["class"] = clase
@@ -133,13 +134,13 @@ class EmpleadoForm(forms.ModelForm):
 
     def clean_fecha_nacimiento(self):
         valor = self.cleaned_data.get("fecha_nacimiento")
-        if valor and valor >= date.today():
+        if valor and valor >= timezone.localdate():
             raise ValidationError("La fecha de nacimiento debe ser anterior a hoy.")
         return valor
 
     def clean_fecha_ingreso(self):
         valor = self.cleaned_data["fecha_ingreso"]
-        if valor > date.today() + timedelta(days=365):
+        if valor > timezone.localdate() + timedelta(days=365):
             raise ValidationError("La fecha de ingreso no puede ser más de un año en el futuro.")
         return valor
 
@@ -345,20 +346,20 @@ class SalidaForm(forms.Form):
             kwargs.setdefault("initial", {"motivo": empleado.motivo_salida, "motivo_otro": empleado.motivo_otro,
                                           "fecha": empleado.fecha_salida, "detalle": empleado.detalle_salida})
         else:
-            kwargs.setdefault("initial", {"fecha": date.today()})
+            kwargs.setdefault("initial", {"fecha": timezone.localdate()})
         super().__init__(*args, **kwargs)
         self.fields["motivo"].widget.attrs["class"] = "form-select"
         for nombre in ("motivo_otro", "fecha", "detalle"):
             self.fields[nombre].widget.attrs["class"] = "form-control"
         self.fields["fecha"].widget.attrs["min"] = empleado.fecha_ingreso.isoformat()
-        self.fields["fecha"].widget.attrs["max"] = date.today().isoformat()
+        self.fields["fecha"].widget.attrs["max"] = timezone.localdate().isoformat()
 
     def clean_fecha(self):
         fecha = self.cleaned_data["fecha"]
         if fecha < self.empleado.fecha_ingreso:
             raise ValidationError("La fecha de salida no puede ser anterior a la fecha de ingreso "
                                   f"({self.empleado.fecha_ingreso:%d/%m/%Y}).")
-        if fecha > date.today():
+        if fecha > timezone.localdate():
             raise ValidationError("Registre la salida cuando el empleado ya haya dejado de trabajar (la fecha no puede ser futura).")
         return fecha
 
@@ -392,7 +393,7 @@ class SalarioForm(forms.Form):
     def __init__(self, *args, empleado, **kwargs):
         self.empleado = empleado
         super().__init__(*args, **kwargs)
-        self.initial.setdefault("vigente_desde", date.today())
+        self.initial.setdefault("vigente_desde", timezone.localdate())
 
     def clean_vigente_desde(self):
         desde = self.cleaned_data["vigente_desde"]
@@ -414,7 +415,7 @@ class EquipoForm(forms.Form):
         self.empleado = empleado
         super().__init__(*args, **kwargs)
         self.fields["esquema"].queryset = _esquemas_activos()
-        self.initial.setdefault("vigente_desde", date.today())
+        self.initial.setdefault("vigente_desde", timezone.localdate())
 
     def clean_vigente_desde(self):
         desde = self.cleaned_data["vigente_desde"]

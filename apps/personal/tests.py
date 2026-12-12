@@ -223,3 +223,25 @@ class EmpleadoVistasTests(TestCase):
         self.assertContains(self.client.get(url, {"tipo_identificacion": "CEDULA", "identificacion": "123"}), "no es válida")
         self.client.post(reverse("personal:empleado_crear"), datos_registro())
         self.assertContains(self.client.get(url, {"tipo_identificacion": "CEDULA", "identificacion": CEDULA_VALIDA}), "Ya está registrada")
+
+
+class FechaLocalTests(TestCase):
+    """
+    Auditoría (diciembre de 2026): «hoy» se toma de la zona de la empresa (America/Guayaquil), no del sistema
+    operativo. A las 03:00 UTC del 1 de enero de 2020 en Ecuador todavía es 31 de diciembre de 2019.
+    """
+
+    def test_salida_futura_segun_la_fecha_de_ecuador(self):
+        from datetime import datetime
+        from datetime import timezone as tz
+        from unittest import mock
+
+        from .forms import SalidaForm
+
+        empleado = Empleado(identificacion=CEDULA_VALIDA, nombres="Ana", apellidos="Mora", fecha_ingreso=date(2019, 1, 1))
+        with mock.patch("django.utils.timezone.now", return_value=datetime(2020, 1, 1, 3, 0, tzinfo=tz.utc)):
+            manana = SalidaForm({"motivo": "RENUNCIA", "fecha": "2020-01-01"}, empleado=empleado)
+            hoy = SalidaForm({"motivo": "RENUNCIA", "fecha": "2019-12-31"}, empleado=empleado)
+            self.assertFalse(manana.is_valid())
+            self.assertIn("fecha", manana.errors)
+            self.assertTrue(hoy.is_valid(), hoy.errors)

@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
+from django.utils import timezone
 from django.conf import settings
 from django.db.models import Q, Sum
 
@@ -58,7 +59,7 @@ def parametros(codigo: str, fecha: date) -> dict:
 
 
 def sueldo_base_por_defecto(fecha: date | None = None) -> Decimal:
-    monto = parametros("SUELDO_BASE", fecha or date.today()).get("monto")
+    monto = parametros("SUELDO_BASE", fecha or timezone.localdate()).get("monto")
     return _dinero(monto) if monto else Decimal("400.00")
 
 
