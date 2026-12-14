@@ -35,6 +35,13 @@
           <a href="{% url 'documentos:plantilla_editar' p.pk %}" class="btn btn-sm btn-outline-primary"><i class="bi bi-pencil me-1" aria-hidden="true"></i>Editar</a>
           <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#renombrar-{{ p.pk }}"
                   aria-expanded="false" aria-controls="renombrar-{{ p.pk }}"><i class="bi bi-input-cursor-text me-1" aria-hidden="true"></i>Cambiar nombre</button>
+          <form method="post" action="{% url 'documentos:plantilla_borrar' p.pk %}" class="ms-auto"
+                data-confirmar-titulo="¿Borrar la plantilla «{{ p.nombre }}»?" data-confirmar-icono="trash" data-confirmar-tono="danger"
+                data-confirmar-boton="Borrar plantilla"
+                data-confirmar="{% if p.usos_todas %}Ya se generaron contratos con ella: esos contratos no cambian y la plantilla se guarda archivada, pero deja de aparecer aquí y al generar contratos.{% else %}Nunca se usó para generar un contrato: se borra con todas sus versiones.{% endif %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-trash me-1" aria-hidden="true"></i>Borrar</button>
+          </form>
         </div>
         <form method="post" action="{% url 'documentos:plantilla_renombrar' p.pk %}" class="collapse mt-2" id="renombrar-{{ p.pk }}">
           {% csrf_token %}

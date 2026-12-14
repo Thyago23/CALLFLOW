@@ -14,7 +14,7 @@ from apps.personal.models import Empleado
 
 from . import contratos, importar
 from .forms import GenerarContratoForm, PlantillaForm, validar_nombre
-from .models import Documento, PlantillaContrato
+from .models import ContratoGenerado, Documento, PlantillaContrato
 
 
 @login_required
@@ -40,7 +40,12 @@ def ver_documento(request, pk):
 @login_required
 @permission_required("documentos.view_plantillacontrato", raise_exception=True)
 def plantillas(request):
-    activas = PlantillaContrato.objects.filter(activa=True).annotate(usos=Count("contratos")).order_by("nombre")
+    activas = list(PlantillaContrato.objects.filter(activa=True).annotate(usos=Count("contratos")).order_by("nombre"))
+    # Contratos generados con cualquier versión: deciden si «Borrar» la elimina o la archiva.
+    por_nombre = dict(ContratoGenerado.objects.filter(plantilla__nombre__in=[p.nombre for p in activas])
+                      .values_list("plantilla__nombre").annotate(n=Count("pk")))
+    for p in activas:
+        p.usos_todas = por_nombre.get(p.nombre, 0)
     return render(request, "documentos/plantillas.html", {"plantillas": activas})
 
 
@@ -107,6 +112,30 @@ def plantilla_renombrar(request, pk):
         with transaction.atomic():
             PlantillaContrato.objects.filter(nombre=plantilla.nombre).update(nombre=nombre)
         messages.success(request, f"La plantilla «{plantilla.nombre}» ahora se llama «{nombre}».")
+    return redirect("documentos:plantillas")
+
+
+@login_required
+@permission_required("documentos.add_plantillacontrato", raise_exception=True)
+@require_POST
+def plantilla_borrar(request, pk):
+    """
+    Quita una plantilla de la lista. Si con ella (o con una versión anterior) ya se generaron contratos, se
+    conserva desactivada, porque esos contratos la necesitan; si nunca se usó, se borra con todas sus versiones.
+    """
+    plantilla = get_object_or_404(PlantillaContrato, pk=pk, activa=True)
+    familia = PlantillaContrato.objects.filter(nombre=plantilla.nombre)
+    usos = ContratoGenerado.objects.filter(plantilla__in=familia).count()
+    with transaction.atomic():
+        if usos:
+            PlantillaContrato.objects.filter(pk=plantilla.pk).update(activa=False)
+        else:
+            familia.delete()
+    if usos:
+        messages.success(request, f"Plantilla «{plantilla.nombre}» borrada de la lista. Se guarda archivada porque "
+                                  f"{usos} contrato{'s' if usos != 1 else ''} se generaron con ella: esos contratos no cambian.")
+    else:
+        messages.success(request, f"Plantilla «{plantilla.nombre}» borrada.")
     return redirect("documentos:plantillas")
 
 
