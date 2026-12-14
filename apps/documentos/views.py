@@ -4,15 +4,16 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
 from django.db import transaction
 from django.db.models import Count, Max
-from django.http import FileResponse, Http404
+from django.core.exceptions import ValidationError
+from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from apps.personal.models import Empleado
 
-from . import contratos
-from .forms import GenerarContratoForm, PlantillaForm
+from . import contratos, importar
+from .forms import GenerarContratoForm, PlantillaForm, validar_nombre
 from .models import Documento, PlantillaContrato
 
 
@@ -50,8 +51,11 @@ def _guardar_plantilla(request, form, anterior=None):
         if anterior:
             # Cada edición es una versión nueva: los contratos ya generados conservan su texto original.
             PlantillaContrato.objects.filter(pk=anterior.pk).update(activa=False)
+            if nueva.nombre != anterior.nombre:
+                # Cambió el nombre: las versiones anteriores lo siguen, para que la numeración continúe.
+                PlantillaContrato.objects.filter(nombre=anterior.nombre).update(nombre=nueva.nombre)
             nueva.pk = None
-            nueva.version = (PlantillaContrato.objects.filter(nombre=anterior.nombre).aggregate(v=Max("version"))["v"] or 0) + 1
+            nueva.version = (PlantillaContrato.objects.filter(nombre=nueva.nombre).aggregate(v=Max("version"))["v"] or 0) + 1
         nueva.campos_variables = sorted(contratos.variables_en(nueva.contenido))
         nueva.activa = True
         nueva.save()
@@ -86,6 +90,40 @@ def plantilla_editar(request, pk):
         form.instance.pk = None
         return _guardar_plantilla(request, form, anterior=anterior)
     return render(request, "documentos/plantilla_form.html", _contexto_editor(form, plantilla=anterior))
+
+
+@login_required
+@permission_required("documentos.add_plantillacontrato", raise_exception=True)
+@require_POST
+def plantilla_renombrar(request, pk):
+    """Cambia el nombre de la plantilla (y de sus versiones anteriores) sin crear una versión nueva."""
+    plantilla = get_object_or_404(PlantillaContrato, pk=pk, activa=True)
+    try:
+        nombre = validar_nombre(request.POST.get("nombre", ""), actual=plantilla.nombre)
+    except ValidationError as error:
+        messages.error(request, f"No se cambió el nombre: {' '.join(error.messages)}")
+        return redirect("documentos:plantillas")
+    if nombre != plantilla.nombre:
+        with transaction.atomic():
+            PlantillaContrato.objects.filter(nombre=plantilla.nombre).update(nombre=nombre)
+        messages.success(request, f"La plantilla «{plantilla.nombre}» ahora se llama «{nombre}».")
+    return redirect("documentos:plantillas")
+
+
+@login_required
+@permission_required("documentos.add_plantillacontrato", raise_exception=True)
+@require_POST
+def plantilla_importar(request):
+    """Lee un contrato que ya existe (Word, PDF o texto) y devuelve su texto para cargarlo en el editor. No guarda nada."""
+    archivo = request.FILES.get("archivo")
+    if archivo is None:
+        return JsonResponse({"error": "Elija un archivo."}, status=400)
+    try:
+        texto = importar.texto_de_archivo(archivo, archivo.name)
+    except importar.ArchivoIlegible as error:
+        return JsonResponse({"error": str(error)}, status=400)
+    nombre = " ".join(archivo.name.rsplit(".", 1)[0].replace("_", " ").split())[:100]
+    return JsonResponse({"texto": texto, "nombre": nombre, "variables": len(contratos.variables_en(texto))})
 
 
 @login_required

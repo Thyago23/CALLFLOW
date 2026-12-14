@@ -9,7 +9,7 @@
 </nav>
 <h1 class="h3 mb-1">{% if plantilla %}Editar plantilla{% else %}Nueva plantilla{% endif %}</h1>
 <p class="text-body-secondary mb-3">
-  Escriba o pegue el texto del contrato. Use los botones para dar formato y <strong>Insertar dato</strong> donde vaya
+  Escriba o pegue el texto del contrato, o use <strong>Subir documento</strong> para cargar uno que ya tenga (Word, PDF o texto). Use los botones para dar formato y <strong>Insertar dato</strong> donde vaya
   un dato del empleado (nombre, cédula, sueldo…). A la derecha ve cómo queda.
   {% if plantilla %}Al guardar se crea la versión {{ plantilla.version|add:1 }}: los contratos ya generados no cambian.{% endif %}
 </p>
@@ -36,6 +36,11 @@
     <div class="col-xl-6">
       <div class="card editor-plantilla">
         <div class="card-header bg-body barra-formato" role="toolbar" aria-label="Formato del contrato">
+          <button type="button" class="btn btn-sm btn-outline-primary subir-documento" title="Cargar el texto de un contrato que ya tiene (Word .docx, PDF o .txt)">
+            <i class="bi bi-upload" aria-hidden="true"></i> Subir documento
+          </button>
+          <input type="file" class="d-none archivo-documento" accept=".docx,.pdf,.txt,application/pdf,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                 data-url="{% url 'documentos:plantilla_importar' %}" aria-label="Documento a importar">
           <button type="button" class="btn btn-sm btn-light" data-formato="titulo" title="Título centrado (la línea donde está el cursor)">
             <i class="bi bi-type-h1" aria-hidden="true"></i> Título
           </button>
@@ -78,6 +83,7 @@
           </div>
         </div>
         <div class="card-body">
+          <div class="aviso-importacion" aria-live="polite"></div>
           <label class="visually-hidden" for="{{ form.contenido.id_for_label }}">{{ form.contenido.label }}</label>
           {{ form.contenido }}
           {% for error in form.contenido.errors %}<div class="invalid-feedback d-block">{{ error }}</div>{% endfor %}
@@ -237,6 +243,54 @@
       e.preventDefault();
       const primera = menu.querySelector(".insertar-variable:not([hidden])");
       if (primera) primera.click();
+    });
+
+    // Subir un contrato que ya existe: el servidor devuelve su texto con el formato del editor y se carga aquí.
+    const botonSubir = form.querySelector(".subir-documento");
+    const entradaArchivo = form.querySelector(".archivo-documento");
+    const avisoImportacion = form.querySelector(".aviso-importacion");
+    function avisar(tipo, html) {
+      avisoImportacion.innerHTML = '<div class="alert alert-' + tipo + ' alert-dismissible small py-2 mb-2" role="alert">' + html +
+        '<button type="button" class="btn-close py-2" data-bs-dismiss="alert" aria-label="Cerrar"></button></div>';
+    }
+    function escapar(texto) {
+      const div = document.createElement("div");
+      div.textContent = texto;
+      return div.innerHTML;
+    }
+    botonSubir.addEventListener("click", function () { entradaArchivo.click(); });
+    entradaArchivo.addEventListener("change", function () {
+      const archivo = entradaArchivo.files[0];
+      entradaArchivo.value = "";
+      if (!archivo) return;
+      if (area.value.trim() && !confirm("El texto que ya está en el editor se reemplazará por el del documento. ¿Continuar?")) return;
+      const datos = new FormData();
+      datos.append("archivo", archivo);
+      const csrf = JSON.parse(document.body.getAttribute("hx-headers") || "{}")["X-CSRFToken"] || "";
+      botonSubir.disabled = true;
+      botonSubir.querySelector("i").className = "spinner-border spinner-border-sm";
+      fetch(entradaArchivo.dataset.url, { method: "POST", body: datos, headers: { "X-CSRFToken": csrf } })
+        .then(function (r) {
+          return r.json().catch(function () { return { error: "No se pudo leer el documento (error " + r.status + ")." }; });
+        })
+        .then(function (r) {
+          if (r.error) { avisar("danger", escapar(r.error)); return; }
+          area.value = r.texto;
+          const nombre = form.querySelector("[name='nombre']");
+          if (!nombre.value.trim()) nombre.value = r.nombre;
+          avisar(r.variables ? "success" : "info",
+            "<strong>Se cargó «" + escapar(archivo.name) + "».</strong> Revise el formato y, donde vaya un dato del empleado " +
+            "(nombre, cédula, sueldo…), bórrelo y use <strong>Insertar dato</strong>. No se guarda hasta que pulse Guardar plantilla.");
+          avisarCambio();  // vista previa y aviso de «cambios sin guardar»
+          area.focus();
+          area.setSelectionRange(0, 0);
+          area.scrollTop = 0;
+        })
+        .catch(function () { avisar("danger", "No se pudo enviar el documento. Revise la conexión e intente de nuevo."); })
+        .finally(function () {
+          botonSubir.disabled = false;
+          botonSubir.querySelector("i").className = "bi bi-upload";
+        });
     });
 
     // Atajos: Ctrl+B negrita, Ctrl+S guardar.
