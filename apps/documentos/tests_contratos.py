@@ -21,6 +21,7 @@ from apps.core.models import Rol, Usuario
 from apps.personal.models import Cargo, Empleado, HistorialSalario
 
 from . import contratos, importar
+from .forms import GenerarContratoForm
 from .models import ContratoGenerado, PlantillaContrato
 
 PLANTILLA = """# CONTRATO DE PRUEBA
@@ -321,6 +322,10 @@ class ImportarYRenombrarTests(TestCase):
         respuesta = self.client.get(reverse("documentos:plantilla_nueva"))
         self.assertContains(respuesta, "Subir documento")
         self.assertContains(respuesta, reverse("documentos:plantilla_importar"))
+        # Tras cargar un documento sin datos se avisa que aún no se puede guardar, y un dato no se inserta
+        # sin que el usuario haya hecho clic donde va (antes caía al principio del contrato).
+        self.assertContains(respuesta, "todavía no se puede guardar")
+        self.assertContains(respuesta, "Primero haga clic en el texto")
 
     def test_cambiar_nombre_no_crea_version_y_arrastra_las_anteriores(self):
         self.client.post(reverse("documentos:plantilla_editar", args=[self.plantilla.pk]), {
@@ -363,3 +368,65 @@ class ImportarYRenombrarTests(TestCase):
         respuesta = self.client.post(reverse("documentos:plantilla_renombrar", args=[self.plantilla.pk]), {"nombre": "X"})
         self.assertEqual(respuesta.status_code, 403)
         self.assertEqual(PlantillaContrato.objects.get(pk=self.plantilla.pk).nombre, "Contrato prueba")
+
+
+class BorrarPlantillaTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("inicializar_datos", verbosity=0)
+        cls.admin = Usuario.objects.create_user("admin3", "admin3@callflow.test", "clave-segura-123", rol=Rol.ADMINISTRADOR)
+        cls.vendedor = Usuario.objects.create_user("vend3", "vend3@callflow.test", "clave-segura-123", rol=Rol.VENDEDOR)
+        cls.empleado = Empleado.objects.create(
+            identificacion="1710034065", nombres="María José", apellidos="Pérez Ñañez",
+            cargo=Cargo.objects.get(nombre="Asesor de ventas"), fecha_ingreso=date(2026, 11, 2),
+        )
+
+    def setUp(self):
+        self.client.force_login(self.admin)
+        self.tmp = override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+        self.tmp.enable()
+
+    def tearDown(self):
+        shutil.rmtree(settings.MEDIA_ROOT, ignore_errors=True)
+        self.tmp.disable()
+
+    def crear(self, nombre, **extra):
+        return PlantillaContrato.objects.create(nombre=nombre, contenido=PLANTILLA, **extra)
+
+    def borrar(self, plantilla):
+        return self.client.post(reverse("documentos:plantilla_borrar", args=[plantilla.pk]))
+
+    def test_sin_contratos_se_borra_con_todas_sus_versiones(self):
+        self.crear("Borrador", version=1, activa=False)
+        activa = self.crear("Borrador", version=2)
+        respuesta = self.borrar(activa)
+        self.assertRedirects(respuesta, reverse("documentos:plantillas"), fetch_redirect_response=False)
+        self.assertFalse(PlantillaContrato.objects.filter(nombre="Borrador").exists())
+        # El nombre queda libre para crear otra.
+        self.client.post(reverse("documentos:plantilla_nueva"), {"nombre": "Borrador", "tipo_contrato": "", "contenido": "Hola {{nombre_completo}}"})
+        self.assertTrue(PlantillaContrato.objects.filter(nombre="Borrador", activa=True).exists())
+
+    def test_con_contratos_se_archiva_y_los_contratos_no_cambian(self):
+        vieja = self.crear("Usada", version=1)
+        contrato = contratos.generar_contrato(self.empleado, vieja, fecha_inicio=date(2026, 11, 2), fecha_fin=None,
+                                              salario=Decimal("400"), usuario=self.admin)
+        PlantillaContrato.objects.filter(pk=vieja.pk).update(activa=False)
+        activa = self.crear("Usada", version=2)  # la versión activa no tiene contratos, la anterior sí
+        lista = self.client.get(reverse("documentos:plantillas"))
+        self.assertContains(lista, "esos contratos no cambian y la plantilla se guarda archivada")
+        self.borrar(activa)
+        self.assertEqual(PlantillaContrato.objects.filter(nombre="Usada").count(), 2)
+        self.assertFalse(PlantillaContrato.objects.filter(nombre="Usada", activa=True).exists())
+        contrato.refresh_from_db()
+        self.assertEqual(contrato.plantilla_id, vieja.pk)
+        lista = self.client.get(reverse("documentos:plantillas"))
+        self.assertNotIn(activa, lista.context["plantillas"])
+        self.assertNotContains(lista, reverse("documentos:plantilla_editar", args=[activa.pk]))
+        self.assertNotIn(activa, GenerarContratoForm(empleado=self.empleado).fields["plantilla"].queryset)
+
+    def test_solo_por_post_y_con_permiso(self):
+        plantilla = self.crear("Protegida")
+        self.assertEqual(self.client.get(reverse("documentos:plantilla_borrar", args=[plantilla.pk])).status_code, 405)
+        self.client.force_login(self.vendedor)
+        self.assertEqual(self.borrar(plantilla).status_code, 403)
+        self.assertTrue(PlantillaContrato.objects.filter(pk=plantilla.pk, activa=True).exists())

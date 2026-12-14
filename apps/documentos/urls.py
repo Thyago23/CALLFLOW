@@ -10,6 +10,7 @@ urlpatterns = [
     path("plantillas/nueva/", views.plantilla_nueva, name="plantilla_nueva"),
     path("plantillas/<int:pk>/editar/", views.plantilla_editar, name="plantilla_editar"),
     path("plantillas/<int:pk>/renombrar/", views.plantilla_renombrar, name="plantilla_renombrar"),
+    path("plantillas/<int:pk>/borrar/", views.plantilla_borrar, name="plantilla_borrar"),
     path("plantillas/importar/", views.plantilla_importar, name="plantilla_importar"),
     path("plantillas/vista-previa/", views.plantilla_vista_previa, name="plantilla_vista_previa"),
     path("contratos/<int:empleado_pk>/vista-previa/", views.contrato_vista_previa, name="contrato_vista_previa"),
