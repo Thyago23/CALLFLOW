@@ -24,6 +24,24 @@ def _estilizar(form):
         campo.widget.attrs["class"] = clase
 
 
+def validar_nombre(nombre: str, *, actual: str | None = None) -> str:
+    """
+    Nombre de plantilla sin espacios de más y que no use otra plantilla (activa o versión vieja, sin importar
+    mayúsculas). `actual` es el nombre que la plantilla tiene hoy: puede conservarlo o cambiarle mayúsculas.
+    """
+    nombre = " ".join((nombre or "").split())
+    if not nombre:
+        raise ValidationError("Escriba el nombre de la plantilla.")
+    if len(nombre) > 100:
+        raise ValidationError("El nombre puede tener hasta 100 caracteres.")
+    otras = PlantillaContrato.objects.filter(nombre__iexact=nombre)
+    if actual is not None:
+        otras = otras.exclude(nombre=actual)
+    if otras.exists():
+        raise ValidationError("Ya existe una plantilla con ese nombre.")
+    return nombre
+
+
 class PlantillaForm(forms.ModelForm):
     """Alta y edición de una plantilla de contrato."""
     class Meta:
@@ -47,13 +65,7 @@ class PlantillaForm(forms.ModelForm):
         return self.cleaned_data.get("estilo") or PlantillaContrato.Estilo.SIMPLE
 
     def clean_nombre(self):
-        nombre = " ".join(self.cleaned_data["nombre"].split())
-        otras = PlantillaContrato.objects.filter(nombre__iexact=nombre, activa=True)
-        if self.instance.pk:
-            otras = otras.exclude(nombre=self.instance.nombre)
-        if otras.exists():
-            raise ValidationError("Ya existe una plantilla activa con ese nombre.")
-        return nombre
+        return validar_nombre(self.cleaned_data["nombre"], actual=self.instance.nombre if self.instance.pk else None)
 
     def clean_contenido(self):
         """Rechaza variables mal escritas y plantillas que no usan ninguna."""

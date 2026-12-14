@@ -31,7 +31,20 @@
         {% endif %}
         <p class="small text-body-secondary mb-3">{{ p.campos_variables|length }} datos automáticos · {{ p.usos }} contrato{{ p.usos|pluralize }} generado{{ p.usos|pluralize }}</p>
         {% if perms.documentos.add_plantillacontrato %}
-        <a href="{% url 'documentos:plantilla_editar' p.pk %}" class="btn btn-sm btn-outline-primary mt-auto align-self-start"><i class="bi bi-pencil me-1" aria-hidden="true"></i>Editar</a>
+        <div class="d-flex flex-wrap gap-2 mt-auto">
+          <a href="{% url 'documentos:plantilla_editar' p.pk %}" class="btn btn-sm btn-outline-primary"><i class="bi bi-pencil me-1" aria-hidden="true"></i>Editar</a>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#renombrar-{{ p.pk }}"
+                  aria-expanded="false" aria-controls="renombrar-{{ p.pk }}"><i class="bi bi-input-cursor-text me-1" aria-hidden="true"></i>Cambiar nombre</button>
+        </div>
+        <form method="post" action="{% url 'documentos:plantilla_renombrar' p.pk %}" class="collapse mt-2" id="renombrar-{{ p.pk }}">
+          {% csrf_token %}
+          <label class="form-label small mb-1" for="nombre-{{ p.pk }}">Nuevo nombre</label>
+          <div class="input-group input-group-sm">
+            <input type="text" name="nombre" id="nombre-{{ p.pk }}" class="form-control" value="{{ p.nombre }}" maxlength="100" required>
+            <button type="submit" class="btn btn-primary">Guardar</button>
+          </div>
+          <div class="form-text">No crea una versión nueva: solo cambia el nombre.</div>
+        </form>
         {% endif %}
       </div>
     </div>
