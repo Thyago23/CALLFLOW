@@ -321,6 +321,10 @@ class ImportarYRenombrarTests(TestCase):
         respuesta = self.client.get(reverse("documentos:plantilla_nueva"))
         self.assertContains(respuesta, "Subir documento")
         self.assertContains(respuesta, reverse("documentos:plantilla_importar"))
+        # Tras cargar un documento sin datos se avisa que aún no se puede guardar, y un dato no se inserta
+        # sin que el usuario haya hecho clic donde va (antes caía al principio del contrato).
+        self.assertContains(respuesta, "todavía no se puede guardar")
+        self.assertContains(respuesta, "Primero haga clic en el texto")
 
     def test_cambiar_nombre_no_crea_version_y_arrastra_las_anteriores(self):
         self.client.post(reverse("documentos:plantilla_editar", args=[self.plantilla.pk]), {

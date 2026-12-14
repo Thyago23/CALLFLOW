@@ -216,14 +216,21 @@
     // Insertar dato del empleado donde está el cursor.
     const menu = form.querySelector(".menu-variables");
     const buscador = menu.querySelector(".buscar-variable");
-    let cursor = { inicio: 0, fin: 0 };
+    // Dónde estaba el cursor al salir del texto. Vacío (null) tras cargar un documento: así un dato no cae al
+    // principio del contrato sin querer; hay que hacer clic donde va.
+    let cursor = null;
     area.addEventListener("blur", function () { cursor = { inicio: area.selectionStart, fin: area.selectionEnd }; });
     menu.parentElement.addEventListener("shown.bs.dropdown", function () { buscador.value = ""; filtrar(); buscador.focus(); });
     menu.querySelectorAll(".insertar-variable").forEach(function (opcion) {
       opcion.addEventListener("click", function () {
-        area.focus();
-        area.setRangeText(opcion.dataset.variable, cursor.inicio, cursor.fin, "end");
         bootstrap.Dropdown.getOrCreateInstance(menu.previousElementSibling).hide();
+        if (!cursor && area.value.trim()) {
+          avisar("warning", "Primero haga clic en el texto, justo donde va el dato (por ejemplo, encima del nombre que va a reemplazar), y vuelva a elegirlo en <strong>Insertar dato</strong>.");
+          return;
+        }
+        const posicion = cursor || { inicio: 0, fin: 0 };
+        area.focus();
+        area.setRangeText(opcion.dataset.variable, posicion.inicio, posicion.fin, "end");
         avisarCambio();
       });
     });
@@ -278,11 +285,16 @@
           area.value = r.texto;
           const nombre = form.querySelector("[name='nombre']");
           if (!nombre.value.trim()) nombre.value = r.nombre;
-          avisar(r.variables ? "success" : "info",
-            "<strong>Se cargó «" + escapar(archivo.name) + "».</strong> Revise el formato y, donde vaya un dato del empleado " +
-            "(nombre, cédula, sueldo…), bórrelo y use <strong>Insertar dato</strong>. No se guarda hasta que pulse Guardar plantilla.");
+          const cargado = "<strong>Se cargó «" + escapar(archivo.name) + "».</strong> ";
+          if (r.variables) {
+            avisar("success", cargado + "Revise el formato y los datos del empleado. No se guarda hasta que pulse Guardar plantilla.");
+          } else {
+            avisar("warning", cargado + "El documento tiene escritos los datos de una persona y <strong>todavía no se puede guardar</strong>: " +
+              "seleccione en el texto cada dato que cambia de un empleado a otro (nombre, cédula, sueldo, fecha…) y reemplácelo " +
+              "con <strong>Insertar dato</strong>. Así cada contrato sale con los datos de quien lo firma.");
+          }
           avisarCambio();  // vista previa y aviso de «cambios sin guardar»
-          area.focus();
+          cursor = null;
           area.setSelectionRange(0, 0);
           area.scrollTop = 0;
         })
