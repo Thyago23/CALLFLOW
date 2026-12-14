@@ -69,7 +69,7 @@ def tramo_alcanzado(esquema, total: Decimal):
     Primer tramo cuyo tope ('hasta', inclusive) cubre el total. Visado: 1.300 → tramo 0 %,
     1.301 → 11 %, 3.000 → 11 %, 3.001 → 15 % (el último tramo no tiene tope).
     """
-    for tramo in esquema.tramos.order_by("desde_monto"):
+    for tramo in sorted(esquema.tramos.all(), key=lambda t: t.desde_monto):  # .all(): usa los tramos precargados
         if tramo.hasta_monto is None or total <= tramo.hasta_monto:
             return tramo
     return None
@@ -243,36 +243,92 @@ def ultimo_dia(anio: int, mes: int) -> date:
     return date(anio, mes, calendar.monthrange(anio, mes)[1])
 
 
-def estimar_mes(empleado, anio: int, mes: int, reglas: dict | None = None) -> Estimacion:
+class Precarga:
+    """
+    Todo lo que el rol del mes necesita de la base, leído de una vez para varios empleados: unas 12 consultas
+    para toda la nómina en vez de unas 10 por empleado. Cada consulta aplica los mismos filtros y el mismo
+    orden que antes se aplicaban empleado por empleado (ver la prueba NominaPorLotesTests).
+    """
+
+    def __init__(self, empleados, anio: int, mes: int):
+        from collections import defaultdict
+
+        from django.db.models import Count, Prefetch
+
+        from apps.asistencia.models import NovedadAsistencia
+        from apps.personal.models import AsignacionComision, HistorialSalario, ObservacionEmpleado, TramoComision
+        from apps.ventas.models import EstadoProduccion, RegistroProduccion
+
+        from .models import MultaManual, NovedadNomina
+
+        ids = [e.pk for e in empleados]
+        self.inicio, self.fin = inicio, fin = date(anio, mes, 1), ultimo_dia(anio, mes)
+        self.reglas = reglas = parametros("PENALIZACIONES", fin)
+        vigente_al_cierre = Q(vigente_desde__lte=fin) & (Q(vigente_hasta__isnull=True) | Q(vigente_hasta__gte=fin))
+
+        # Sueldo y esquema vigentes al cierre (el más reciente, como documentos.contratos.salario_vigente).
+        self.sueldos = {}
+        for empleado_id, salario in (HistorialSalario.objects.filter(vigente_al_cierre, empleado_id__in=ids)
+                                     .order_by("empleado_id", "-vigente_desde").values_list("empleado_id", "salario_base")):
+            self.sueldos.setdefault(empleado_id, salario)
+        self.esquemas = {}
+        tramos = Prefetch("esquema__tramos", queryset=TramoComision.objects.order_by("desde_monto"))
+        for asignacion in (AsignacionComision.objects.filter(vigente_al_cierre, empleado_id__in=ids)
+                           .select_related("esquema").prefetch_related(tramos).order_by("empleado_id", "-vigente_desde")):
+            self.esquemas.setdefault(asignacion.empleado_id, asignacion.esquema)
+        self.ventas = dict(
+            RegistroProduccion.objects.filter(hoja__vendedor_id__in=ids, hoja__anio=anio, hoja__mes=mes,
+                                              estado=EstadoProduccion.VENTA_CERRADA)
+            .values("hoja__vendedor_id").annotate(t=Sum("valor_venta")).values_list("hoja__vendedor_id", "t"))
+
+        # Asistencia del mes y llamados de atención de la ventana (si la asistencia está activa).
+        Tipo, Estado = NovedadAsistencia.Tipo, NovedadAsistencia.Estado
+        self.novedades = defaultdict(list)
+        self.desde_ventana = fin - timedelta(days=int(reglas.get("ventana_llamados_dias", 365)))
+        self.ultimo_tramo = max((t["hasta_minutos"] for t in reglas.get("atraso_multas", [])), default=10)
+        self.llamados_por_atraso = {}
+        if settings.ASISTENCIA_ACTIVA:
+            for n in NovedadAsistencia.objects.filter(empleado_id__in=ids, fecha__range=(inicio, fin)).order_by("fecha", "pk"):
+                self.novedades[n.empleado_id].append(n)
+            self.llamados_por_atraso = dict(
+                NovedadAsistencia.objects.filter(empleado_id__in=ids, tipo=Tipo.ATRASO, fecha__range=(self.desde_ventana, fin),
+                                                 minutos__gt=self.ultimo_tramo)
+                .exclude(estado=Estado.JUSTIFICADA).values("empleado_id").annotate(n=Count("pk"))
+                .values_list("empleado_id", "n"))
+        self.llamados_manuales = dict(
+            ObservacionEmpleado.objects.filter(empleado_id__in=ids, tipo=ObservacionEmpleado.Tipo.LLAMADO_ATENCION,
+                                               creado_en__date__range=(self.desde_ventana, fin))
+            .values("empleado_id").annotate(n=Count("pk")).values_list("empleado_id", "n"))
+
+        # Multas manuales y anticipos aprobados de algún periodo que cae en el mes.
+        self.multas = defaultdict(list)
+        for m in (MultaManual.objects.filter(empleado_id__in=ids, fecha__range=(inicio, fin), anulada=False)
+                  .select_related("registrada_por").order_by("fecha", "pk")):
+            self.multas[m.empleado_id].append(m)
+        self.anticipos = defaultdict(list)
+        for a in (NovedadNomina.objects.filter(empleado_id__in=ids, tipo__codigo="ANTICIPO", estado=NovedadNomina.Estado.APROBADA,
+                                               periodo__fecha_inicio__lte=fin, periodo__fecha_fin__gte=inicio)
+                  .select_related("periodo").order_by("periodo__fecha_inicio", "pk")):
+            self.anticipos[a.empleado_id].append(a)
+
+
+def estimar_mes(empleado, anio: int, mes: int, precarga: Precarga | None = None) -> Estimacion:
     """
     Calcula el rol del mes: sueldo proporcional, comisión, multas por atraso y faltas (con tope), multas manuales y
-    anticipos. `reglas`: las PENALIZACIONES vigentes al cierre del mes, si ya se leyeron (nómina completa).
+    anticipos. `precarga`: los datos de varios empleados ya leídos (nómina completa); si no, se leen los de este.
     """
     from apps.asistencia.models import NovedadAsistencia
     from apps.core.cuentas import rol_para_cargo
     from apps.core.models import Rol
-    from apps.documentos.contratos import salario_vigente
-    from apps.personal.models import AsignacionComision, ObservacionEmpleado
-    from apps.ventas.models import EstadoProduccion, RegistroProduccion
 
-    inicio, fin = date(anio, mes, 1), ultimo_dia(anio, mes)
-    if reglas is None:
-        reglas = parametros("PENALIZACIONES", fin)
-    sueldo = salario_vigente(empleado, fin)
+    p = precarga or Precarga([empleado], anio, mes)
+    reglas = p.reglas
+    sueldo = p.sueldos.get(empleado.pk)
     es_vendedor = rol_para_cargo(empleado.cargo.nombre) == Rol.VENDEDOR
 
     # Comisión
-    asignacion = (
-        AsignacionComision.objects.filter(empleado=empleado, vigente_desde__lte=fin)
-        .filter(Q(vigente_hasta__isnull=True) | Q(vigente_hasta__gte=fin))
-        .select_related("esquema").order_by("-vigente_desde").first()
-    )
-    esquema = asignacion.esquema if asignacion else None
-    total_ventas = _dinero(
-        RegistroProduccion.objects.filter(
-            hoja__vendedor=empleado, hoja__anio=anio, hoja__mes=mes, estado=EstadoProduccion.VENTA_CERRADA,
-        ).aggregate(t=Sum("valor_venta"))["t"] or 0
-    )
+    esquema = p.esquemas.get(empleado.pk)
+    total_ventas = _dinero(p.ventas.get(empleado.pk) or 0)
     porcentaje, monto_comision = comision(esquema, total_ventas) if es_vendedor else (Decimal("0"), Decimal("0.00"))
 
     estimacion = Estimacion(
@@ -284,8 +340,7 @@ def estimar_mes(empleado, anio: int, mes: int, reglas: dict | None = None) -> Es
 
     Tipo, Estado = NovedadAsistencia.Tipo, NovedadAsistencia.Estado
     # Con la asistencia pausada no se cobran atrasos ni faltas (las novedades se conservan).
-    novedades = (NovedadAsistencia.objects.filter(empleado=empleado, fecha__range=(inicio, fin)).order_by("fecha")
-                 if settings.ASISTENCIA_ACTIVA else NovedadAsistencia.objects.none())
+    novedades = p.novedades.get(empleado.pk, [])  # vacía con la asistencia pausada
 
     # Faltas
     pct_falta = Decimal(str(reglas.get("falta_no_justificada_porcentaje", "10")))
@@ -296,7 +351,7 @@ def estimar_mes(empleado, anio: int, mes: int, reglas: dict | None = None) -> Es
         monto_justificada = _dinero(sueldo * Decimal(str(dias_justificada)) / DIAS_DEL_MES)
         concepto_justificada = "Falta justificada (un día de sueldo)" if Decimal(str(dias_justificada)) == 1 else (
             f"Falta justificada ({_porcentaje(dias_justificada)} días de sueldo)")
-    for n in novedades.filter(tipo=Tipo.AUSENCIA):
+    for n in (n for n in novedades if n.tipo == Tipo.AUSENCIA):
         if n.estado == Estado.JUSTIFICADA:
             estimacion.descuentos.append(Linea(concepto_justificada, monto_justificada, n.fecha, clase="falta_justificada"))
         elif sueldo:
@@ -308,7 +363,7 @@ def estimar_mes(empleado, anio: int, mes: int, reglas: dict | None = None) -> Es
     # Atrasos: multa o llamado de atención (v2: el llamado también tiene multa y cuenta como falta)
     multa_llamado = reglas.get("atraso_llamado_multa")
     llamado_es_falta = bool(reglas.get("atraso_llamado_es_falta"))
-    for n in novedades.filter(tipo=Tipo.ATRASO).exclude(estado=Estado.JUSTIFICADA):
+    for n in (n for n in novedades if n.tipo == Tipo.ATRASO and n.estado != Estado.JUSTIFICADA):
         estimacion.cantidad_atrasos += 1
         pendiente = n.estado == Estado.PENDIENTE
         multa = multa_por_atraso(n.minutos or 0, reglas)
@@ -335,18 +390,13 @@ def estimar_mes(empleado, anio: int, mes: int, reglas: dict | None = None) -> Es
             estimacion.ajuste_tope = _dinero(penalizaciones - tope)
 
     # Multas manuales del administrador (después del tope: no lo cuentan ni se recortan)
-    from .models import MultaManual, NovedadNomina
-
-    for m in (MultaManual.objects.filter(empleado=empleado, fecha__range=(inicio, fin), anulada=False)
-              .select_related("registrada_por").order_by("fecha", "pk")):
+    for m in p.multas.get(empleado.pk, []):
         estimacion.descuentos.append(Linea(f"Multa: {m.concepto}", _dinero(m.valor), m.fecha, clase="multa_manual",
                                            registrada_por=m.registrada_por.get_full_name() if m.registrada_por else ""))
 
     # Anticipos aprobados de algún periodo de nómina que cae en el mes
 
-    for a in (NovedadNomina.objects.filter(empleado=empleado, tipo__codigo="ANTICIPO", estado=NovedadNomina.Estado.APROBADA,
-                                           periodo__fecha_inicio__lte=fin, periodo__fecha_fin__gte=inicio)
-              .select_related("periodo").order_by("periodo__fecha_inicio", "pk")):
+    for a in p.anticipos.get(empleado.pk, []):
         estimacion.anticipos.append(Linea(a.descripcion or "Anticipo", _dinero(a.valor), a.aprobada_en and a.aprobada_en.date(),
                                           clase="anticipo"))
 
@@ -354,16 +404,8 @@ def estimar_mes(empleado, anio: int, mes: int, reglas: dict | None = None) -> Es
     estimacion.dias_trabajados = dias_trabajados(empleado, anio, mes, len(estimacion.faltas_injustificadas))
 
     # Llamados de atención acumulados (atrasos largos + llamados registrados a mano en Observaciones)
-    desde_ventana = fin - timedelta(days=int(reglas.get("ventana_llamados_dias", 365)))
-    ultimo_tramo = max((t["hasta_minutos"] for t in reglas.get("atraso_multas", [])), default=10)
-    por_atraso = NovedadAsistencia.objects.filter(
-        empleado=empleado, tipo=Tipo.ATRASO, fecha__range=(desde_ventana, fin), minutos__gt=ultimo_tramo,
-    ).exclude(estado=Estado.JUSTIFICADA).count() if settings.ASISTENCIA_ACTIVA else 0
-    manuales = ObservacionEmpleado.objects.filter(
-        empleado=empleado, tipo=ObservacionEmpleado.Tipo.LLAMADO_ATENCION, creado_en__date__range=(desde_ventana, fin),
-    ).count()
-    estimacion.llamados_ventana = por_atraso + manuales
-    estimacion.llamado_desde_minutos = ultimo_tramo + 1
+    estimacion.llamados_ventana = p.llamados_por_atraso.get(empleado.pk, 0) + p.llamados_manuales.get(empleado.pk, 0)
+    estimacion.llamado_desde_minutos = p.ultimo_tramo + 1
     return estimacion
 
 
@@ -459,8 +501,9 @@ class ResumenNomina:
 
 
 def nomina_del_mes(anio: int, mes: int) -> ResumenNomina:
-    reglas = parametros("PENALIZACIONES", ultimo_dia(anio, mes))  # las mismas para todos: una consulta, no una por empleado
-    return ResumenNomina([estimar_mes(e, anio, mes, reglas) for e in empleados_del_mes(anio, mes)])
+    empleados = list(empleados_del_mes(anio, mes))
+    precarga = Precarga(empleados, anio, mes)  # todos los datos del mes en unas pocas consultas
+    return ResumenNomina([estimar_mes(e, anio, mes, precarga) for e in empleados])
 
 
 # --------------------------------------------------------------------------- rol de pagos en PDF
