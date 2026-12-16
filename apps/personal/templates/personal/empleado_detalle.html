@@ -315,6 +315,14 @@
                   <button type="submit" class="btn btn-sm btn-success"><i class="bi bi-check2 me-1" aria-hidden="true"></i>Marcar como revisado</button>
                 </form>
                 {% endif %}
+                {% if perms.documentos.delete_contratogenerado %}
+                <form method="post" action="{% url 'documentos:contrato_eliminar' c.pk %}"
+                      data-confirmar="El contrato y su PDF dejan de verse en el perfil de {{ empleado.nombres }}." data-confirmar-titulo="¿Eliminar el contrato «{{ c.plantilla.nombre }}»?"
+                      data-confirmar-boton="Eliminar" data-confirmar-icono="trash" data-confirmar-tono="danger">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm btn-outline-danger" aria-label="Eliminar contrato {{ c.plantilla.nombre }}"><i class="bi bi-trash" aria-hidden="true"></i></button>
+                </form>
+                {% endif %}
               </div>
             </li>
             {% endfor %}

@@ -233,3 +233,25 @@ def contrato_revisado(request, pk):
         contrato.save(update_fields=["revisado_en", "revisado_por", "actualizado_en"])
         messages.success(request, "Contrato marcado como revisado.")
     return redirect(reverse("personal:empleado_detalle", args=[contrato.empleado_id]) + "#contratos")
+
+
+@login_required
+@permission_required("documentos.delete_contratogenerado", raise_exception=True)
+@require_POST
+def contrato_eliminar(request, pk):
+    """
+    Elimina un contrato que ya no se usa (reemplazado o generado de más). Su PDF sale del expediente con
+    borrado lógico: el archivo se conserva por la política de retención.
+    """
+    from .models import ContratoGenerado
+
+    with transaction.atomic():
+        contrato = get_object_or_404(
+            ContratoGenerado.objects.select_for_update().select_related("plantilla", "documento"), pk=pk
+        )
+        empleado_id, nombre, documento = contrato.empleado_id, contrato.plantilla.nombre, contrato.documento
+        contrato.delete()
+        documento.eliminado = True
+        documento.save(update_fields=["eliminado", "actualizado_en"])
+    messages.success(request, f"Se eliminó el contrato «{nombre}».")
+    return redirect(reverse("personal:empleado_detalle", args=[empleado_id]) + "#contratos")

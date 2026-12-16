@@ -168,6 +168,28 @@ class ContratosVistasTests(TestCase):
         self.assertEqual(self.client.get(reverse("documentos:plantillas")).status_code, 403)
 
 
+    def test_admin_elimina_un_contrato_que_ya_no_usa(self):
+        self.client.post(reverse("documentos:contrato_generar", args=[self.empleado.pk]), self.datos())
+        self.client.post(reverse("documentos:contrato_generar", args=[self.empleado.pk]), self.datos(fecha_inicio="2026-12-01"))
+        viejo, nuevo = ContratoGenerado.objects.order_by("creado_en")
+        ficha = self.client.get(reverse("personal:empleado_detalle", args=[self.empleado.pk]))
+        self.assertContains(ficha, reverse("documentos:contrato_eliminar", args=[viejo.pk]))
+        respuesta = self.client.post(reverse("documentos:contrato_eliminar", args=[viejo.pk]))
+        self.assertRedirects(respuesta, reverse("personal:empleado_detalle", args=[self.empleado.pk]) + "#contratos",
+                             fetch_redirect_response=False)
+        self.assertEqual(list(ContratoGenerado.objects.all()), [nuevo])
+        viejo.documento.refresh_from_db()
+        self.assertTrue(viejo.documento.eliminado)  # sale del expediente; el archivo se conserva
+        self.assertEqual(self.client.get(reverse("documentos:contrato_eliminar", args=[nuevo.pk])).status_code, 405)
+
+    def test_vendedor_no_elimina_contratos(self):
+        self.client.post(reverse("documentos:contrato_generar", args=[self.empleado.pk]), self.datos())
+        contrato = ContratoGenerado.objects.get()
+        self.client.force_login(self.vendedor)
+        self.assertEqual(self.client.post(reverse("documentos:contrato_eliminar", args=[contrato.pk])).status_code, 403)
+        self.assertTrue(ContratoGenerado.objects.filter(pk=contrato.pk).exists())
+
+
 class PlantillasDeLaEmpresaTests(TestCase):
     """Contratos de servicios profesionales (asesores de ventas) e imagen corporativa, con el formato de sus Word."""
 
